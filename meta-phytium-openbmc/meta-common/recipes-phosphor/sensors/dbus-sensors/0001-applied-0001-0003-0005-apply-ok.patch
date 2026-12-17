@@ -1,0 +1,198 @@
+From 9c1267f12a6a717aeeab452899a5ea18cdf5cf62 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:43:03 +0800
+Subject: [PATCH] applied: 0001 0003 0005 (apply-ok)
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ src/PwmSensor.cpp         |  2 +-
+ src/fan/TachSensor.cpp    |  9 +++++---
+ src/ipmb/IpmbSensor.cpp   | 48 +++++++++++++++++++++++++++++++++++++--
+ src/ipmb/IpmbSensor.hpp   |  4 +++-
+ src/psu/PSUSensorMain.cpp |  4 +++-
+ 5 files changed, 59 insertions(+), 8 deletions(-)
+
+diff --git a/src/PwmSensor.cpp b/src/PwmSensor.cpp
+index 3a1396e..828e79f 100644
+--- a/src/PwmSensor.cpp
++++ b/src/PwmSensor.cpp
+@@ -176,7 +176,7 @@ PwmSensor::PwmSensor(const std::string& pwmname, const std::string& sysPath,
+ 
+     // PowerSupply sensors should be associated with chassis board path
+     // and inventory along with psu object.
+-    if (sensorType == "PSU")
++    if (sensorType == "PSU" || sensorType == "Fan")
+     {
+         createInventoryAssoc(conn, association, sensorConfiguration);
+     }
+diff --git a/src/fan/TachSensor.cpp b/src/fan/TachSensor.cpp
+index 59ed240..3a65741 100644
+--- a/src/fan/TachSensor.cpp
++++ b/src/fan/TachSensor.cpp
+@@ -73,9 +73,6 @@ TachSensor::TachSensor(
+             objectServer.add_interface(
+                 "/xyz/openbmc_project/sensors/fan_tach/" + name, interface);
+     }
+-    association = objectServer.add_interface(
+-        "/xyz/openbmc_project/sensors/fan_tach/" + name,
+-        association::interface);
+ 
+     if (presence)
+     {
+@@ -97,6 +94,12 @@ TachSensor::TachSensor(
+         itemAssoc->initialize();
+     }
+     setInitialProperties(sensor_paths::unitRPMs);
++
++    association = objectServer.add_interface(
++        "/xyz/openbmc_project/sensors/fan_tach/" + name,
++        association::interface);
++
++    createInventoryAssoc(conn, association, sensorConfiguration);
+ }
+ 
+ TachSensor::~TachSensor()
+diff --git a/src/ipmb/IpmbSensor.cpp b/src/ipmb/IpmbSensor.cpp
+index 0fb7ec4..d2be425 100644
+--- a/src/ipmb/IpmbSensor.cpp
++++ b/src/ipmb/IpmbSensor.cpp
+@@ -55,6 +55,7 @@ static constexpr double ipmbMinReading = 0;
+ 
+ static constexpr uint8_t meAddress = 1;
+ static constexpr uint8_t lun = 0;
++static constexpr uint8_t oemLun = 1;
+ static constexpr uint8_t hostSMbusIndexDefault = 0x03;
+ static constexpr uint8_t ipmbBusIndexDefault = 0;
+ static constexpr float pollRateDefault = 1; // in seconds
+@@ -157,7 +158,8 @@ void IpmbSensor::runInitCmd()
+         },
+         "xyz.openbmc_project.Ipmi.Channel.Ipmb",
+         "/xyz/openbmc_project/Ipmi/Channel/Ipmb", "org.openbmc.Ipmb",
+-        "sendRequest", commandAddress, netfn, lun, initCommand.value_or(0),
++        "sendRequest", commandAddress, netfn,
++        type == IpmbType::seSensor ? oemLun : lun, initCommand.value_or(0),
+         initData);
+ }
+ 
+@@ -274,6 +276,11 @@ void IpmbSensor::loadDefaults()
+                 throw std::runtime_error("Invalid sensor type");
+         }
+     }
++    else if (type == IpmbType::seSensor)
++    {
++        netfn = 0x30;
++        readingFormat = ReadingFormat::fourBytes;
++    }
+     else
+     {
+         throw std::runtime_error("Invalid sensor type");
+@@ -321,6 +328,24 @@ bool IpmbSensor::processReading(ReadingFormat readingFormat, uint8_t command,
+             resp = data[3];
+             return true;
+         }
++        case (ReadingFormat::fourBytes):
++        {
++            if (data.size() != 4)
++            {
++                if (!errCount)
++                {
++                    lg2::error("Invalid data length returned");
++                }
++                return false;
++            }
++
++            // Calculate the return value.
++            int32_t value;
++            std::memcpy(&value, data.data(), sizeof(value));
++            resp = value / 1000.0;
++
++            return true;
++        }
+         case (ReadingFormat::nineBit):
+         case (ReadingFormat::tenBit):
+         case (ReadingFormat::fifteenBit):
+@@ -508,7 +533,8 @@ void IpmbSensor::sendIpmbRequest()
+         },
+         "xyz.openbmc_project.Ipmi.Channel.Ipmb",
+         "/xyz/openbmc_project/Ipmi/Channel/Ipmb", "org.openbmc.Ipmb",
+-        "sendRequest", commandAddress, netfn, lun, command, commandData);
++        "sendRequest", commandAddress, netfn,
++        type == IpmbType::seSensor ? oemLun : lun, command, commandData);
+ }
+ 
+ bool IpmbSensor::sensorClassType(const std::string& sensorClass)
+@@ -537,6 +563,10 @@ bool IpmbSensor::sensorClassType(const std::string& sensorClass)
+     {
+         type = IpmbType::SMPro;
+     }
++    else if (sensorClass == "SESensor")
++    {
++        type = IpmbType::seSensor;
++    }
+     else
+     {
+         lg2::error("Invalid class '{SENSOR}'", "SENSOR", sensorClass);
+@@ -583,6 +613,20 @@ void IpmbSensor::parseConfigValues(const SensorBaseConfigMap& entry)
+         offsetVal = std::visit(VariantToDoubleVisitor(), findOffsetVal->second);
+     }
+ 
++    auto findChannel = entry.find("Channel");
++    if (findChannel != entry.end())
++    {
++        commandAddress = std::visit(details::VariantToNumericVisitor<uint8_t>(),
++                                    findChannel->second);
++    }
++
++    auto findCommand = entry.find("Command");
++    if (findCommand != entry.end())
++    {
++        command = std::visit(details::VariantToNumericVisitor<uint8_t>(),
++                             findCommand->second);
++    }
++
+     readState = getPowerState(entry);
+ }
+ 
+diff --git a/src/ipmb/IpmbSensor.hpp b/src/ipmb/IpmbSensor.hpp
+index c5844cf..65d3b66 100644
+--- a/src/ipmb/IpmbSensor.hpp
++++ b/src/ipmb/IpmbSensor.hpp
+@@ -29,7 +29,8 @@ enum class IpmbType
+     IR38363VR,
+     ADM1278HSC,
+     mpsVR,
+-    SMPro
++    SMPro,
++    seSensor
+ };
+ 
+ enum class IpmbSubType
+@@ -46,6 +47,7 @@ enum class ReadingFormat
+ {
+     byte0,
+     byte3,
++    fourBytes,
+     nineBit,
+     tenBit,
+     elevenBit,
+diff --git a/src/psu/PSUSensorMain.cpp b/src/psu/PSUSensorMain.cpp
+index 798b16a..5293379 100644
+--- a/src/psu/PSUSensorMain.cpp
++++ b/src/psu/PSUSensorMain.cpp
+@@ -340,9 +340,11 @@ static void checkPWMSensor(
+     const std::string& sensorPathStr = sensorPath.string();
+     const std::string& pwmPathStr =
+         boost::replace_all_copy(sensorPathStr, "input", "target");
+-    std::ifstream pwmFile(pwmPathStr);
++    // Check if the pwm file is writable
++    std::ofstream pwmFile(pwmPathStr, std::ios::app);
+     if (!pwmFile.good())
+     {
++        lg2::error("'<PATH>' is readonly", "PATH", pwmPathStr);
+         return;
+     }
+ 
+-- 
+2.43.0
+

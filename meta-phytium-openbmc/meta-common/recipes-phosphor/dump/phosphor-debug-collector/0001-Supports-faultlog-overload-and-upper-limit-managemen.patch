@@ -1,0 +1,581 @@
+From 7fd119c85959026f758309abc59e008398cfbead Mon Sep 17 00:00:00 2001
+From: fuxuan <fuxuan@phytium.com.cn>
+Date: Mon, 9 Jun 2025 17:21:05 +0800
+Subject: [PATCH] Supports faultlog overload and upper limit management
+
+1. Save the CPER overview information, The CPER overview parameters
+are saved to local for convenient accessing by bmcweb.
+2. Supports faultlog overload and upper limit management.
+3. The CPER log cap feature and the policy of preferentially
+deleting CE logs are supported.
+
+Upstream-Status: Inappropriate [oe specific]
+Signed-off-by: fuxuan <fuxuan@phytium.com.cn>
+---
+ dump_manager_faultlog.cpp | 297 ++++++++++++++++++++++++++++++++++----
+ dump_manager_faultlog.hpp |  22 ++-
+ faultlog_dump_entry.cpp   |   9 +-
+ faultlog_dump_entry.hpp   |  44 +++++-
+ meson.build               |  16 +-
+ meson.options             |  19 +++
+ 6 files changed, 359 insertions(+), 48 deletions(-)
+
+diff --git a/dump_manager_faultlog.cpp b/dump_manager_faultlog.cpp
+index 5aed5048..c3242d2a 100644
+--- a/dump_manager_faultlog.cpp
++++ b/dump_manager_faultlog.cpp
+@@ -5,6 +5,7 @@
+ #include "dump_utils.hpp"
+ #include "faultlog_dump_entry.hpp"
+ 
++#include <nlohmann/json.hpp>
+ #include <phosphor-logging/elog-errors.hpp>
+ #include <phosphor-logging/elog.hpp>
+ #include <phosphor-logging/lg2.hpp>
+@@ -34,26 +35,14 @@ sdbusplus::object_path Manager::createDump(
+ {
+     lg2::info("In dump_manager_fault.cpp createDump");
+ 
+-    // Currently we ignore the parameters.
+-    // TODO phosphor-debug-collector/issues/22: Check parameter values and
+-    // exit early if we don't receive the expected parameters
+-    if (params.empty())
+-    {
+-        lg2::info("No additional parameters received");
+-    }
+-    else
+-    {
+-        lg2::info("Got additional parameters");
+-    }
+-
+-    // Get the originator id and type from params
+-    std::string originatorId;
++    FaultLogType entryType = FaultLogType::Crashdump;
++    std::string primaryLogId, severity, originatorId;
+     originatorTypes originatorType;
+ 
++    checkCreateDumpParams(params, entryType, primaryLogId);
+     phosphor::dump::extractOriginatorProperties(params, originatorId,
+                                                 originatorType);
+ 
+-    // Get the id
+     auto id = lastEntryId + 1;
+     auto idString = std::to_string(id);
+     auto objPath = std::filesystem::path(baseEntryPath) / idString;
+@@ -69,12 +58,25 @@ sdbusplus::object_path Manager::createDump(
+ 
+     if (faultLogFile.is_open())
+     {
+-        lg2::info("faultLogFile is open");
+-
+-        faultLogFile << "This is faultlog file #" << idString << " at "
+-                     << std::string(FAULTLOG_DUMP_PATH) + idString << std::endl;
+-
++        nlohmann::json jsonParams;
++        for (auto iter : params)
++        {
++            if (iter.second.index() == 0)
++            {
++                jsonParams[iter.first] = std::get<std::string>(iter.second);
++            }
++            else if (iter.second.index() == 1)
++            {
++                jsonParams[iter.first] =
++                    std::to_string(std::get<std::uint64_t>(iter.second));
++            }
++        }
++        faultLogFile << jsonParams << std::endl;
+         faultLogFile.close();
++
++        severity = jsonParams.contains("Severity")
++                       ? jsonParams["Severity"].get<std::string>()
++                       : "Unknown";
+     }
+     else
+     {
+@@ -88,20 +90,13 @@ sdbusplus::object_path Manager::createDump(
+ 
+     try
+     {
+-        lg2::info("dump_manager_faultlog.cpp: add faultlog entry");
+-
+         uint64_t timestamp =
+             std::chrono::duration_cast<std::chrono::microseconds>(
+                 std::chrono::system_clock::now().time_since_epoch())
+                 .count();
+ 
+-        entries.insert(std::make_pair(
+-            id,
+-            std::make_unique<faultlog::Entry>(
+-                bus, objPath.c_str(), id, timestamp,
+-                std::filesystem::file_size(faultLogFilePath), faultLogFilePath,
+-                phosphor::dump::OperationStatus::Completed, originatorId,
+-                originatorType, *this)));
++        createEntry(id, timestamp, entryType, primaryLogId, severity,
++                    originatorId);
+     }
+     catch (const std::invalid_argument& e)
+     {
+@@ -113,10 +108,252 @@ sdbusplus::object_path Manager::createDump(
+ 
+     lastEntryId++;
+ 
+-    lg2::info("End of dump_manager_faultlog.cpp createDump");
++    if ((entries.size() + minorEntries.size()) > MAX_TOTAL_FAULT_LOG_ENTRIES)
++    {
++        std::map<uint32_t, std::unique_ptr<phosphor::dump::Entry>>*
++            delEntriesPtr;
++        if (!entries.size() || minorEntries.size() > MAX_CE_CPER_LOG_ENTRIES ||
++            (minorEntries.size() &&
++             minorEntries.begin()->first < entries.begin()->first))
++        {
++            delEntriesPtr = &minorEntries;
++        }
++        else
++        {
++            delEntriesPtr = &entries;
++        }
++        lg2::info("[Delete Entries] entryId({ENTRY_ID}): "
++                  "offloadUri({OFFLOAD_URI})",
++                  "ENTRY_ID", delEntriesPtr->begin()->first, "OFFLOAD_URI",
++                  delEntriesPtr->begin()->second->offloadUri());
++        delEntriesPtr->begin()->second->delete_();
++    }
++
+     return objPath.string();
+ }
+ 
++void Manager::checkCreateDumpParams(
++    const phosphor::dump::DumpCreateParams& params, FaultLogType& entryType,
++    std::string& primaryLogIdStr)
++{
++    using InvalidArgument =
++        sdbusplus::xyz::openbmc_project::Common::Error::InvalidArgument;
++    using Argument = xyz::openbmc_project::Common::InvalidArgument;
++    std::string value;
++
++    auto iter = params.find("Type");
++    if (iter == params.end())
++    {
++        lg2::error("Required argument Type is missing");
++        elog<InvalidArgument>(Argument::ARGUMENT_NAME("TYPE"),
++                              Argument::ARGUMENT_VALUE("MISSING"));
++    }
++    else
++    {
++        try
++        {
++            value = std::get<std::string>(iter->second);
++        }
++        catch (const std::bad_variant_access& e)
++        {
++            // Exception will be raised if the input is not string
++            lg2::error(
++                "An invalid Type string is passed errormsg({ERROR_MESG})",
++                "ERROR_MESG", e);
++            elog<InvalidArgument>(Argument::ARGUMENT_NAME("TYPE"),
++                                  Argument::ARGUMENT_VALUE("INVALID INPUT"));
++        }
++
++        if (value == "Crashdump")
++        {
++            entryType = FaultLogType::Crashdump;
++        }
++        else if (value == "CPER")
++        {
++            entryType = FaultLogType::CPER;
++        }
++        else
++        {
++            lg2::error("Unexpected entry type, not handled");
++            elog<InvalidArgument>(Argument::ARGUMENT_NAME("TYPE"),
++                                  Argument::ARGUMENT_VALUE("UNEXPECTED TYPE"));
++        }
++    }
++
++    iter = params.find("PrimaryLogId");
++    if (iter == params.end())
++    {
++        lg2::error("Required argument PrimaryLogId is missing");
++        elog<InvalidArgument>(Argument::ARGUMENT_NAME("PRIMARYLOGID"),
++                              Argument::ARGUMENT_VALUE("MISSING"));
++    }
++    else
++    {
++        try
++        {
++            value = std::get<std::string>(iter->second);
++        }
++        catch (const std::bad_variant_access& e)
++        {
++            // Exception will be raised if the input is not string
++            lg2::error(
++                "An invalid PrimaryLogId string is passed errormsg({ERROR_MESG})",
++                "ERROR_MESG", e);
++            elog<InvalidArgument>(Argument::ARGUMENT_NAME("PRIMARYLOGID"),
++                                  Argument::ARGUMENT_VALUE("INVALID INPUT"));
++        }
++
++        if (value.empty())
++        {
++            lg2::error("Got empty PrimaryLogId string");
++            elog<InvalidArgument>(Argument::ARGUMENT_NAME("PRIMARYLOGID"),
++                                  Argument::ARGUMENT_VALUE("EMPTY STRING"));
++        }
++
++        primaryLogIdStr = value;
++    }
++}
++
++void Manager::restore()
++{
++    std::filesystem::path dir(dumpDir);
++    if (!std::filesystem::exists(dir) || std::filesystem::is_empty(dir))
++    {
++        return;
++    }
++
++    // Calculate the difference between file_time starting point and UTC
++    auto sinceUTC =
++        std::chrono::duration_cast<std::chrono::microseconds>(
++            std::filesystem::file_time_type::clock::now().time_since_epoch() -
++            std::chrono::system_clock::now().time_since_epoch())
++            .count();
++
++    // Dump file path: <DUMP_PATH>/<filename>
++    for (const auto& p : std::filesystem::directory_iterator(dir))
++    {
++        auto idStr = p.path().filename().string();
++
++        // Consider only file's with dump id(digit) as name.
++        // Note: As per design one file per cper section.
++        if (std::all_of(idStr.begin(), idStr.end(), ::isdigit))
++        {
++            uint32_t entryId = static_cast<uint32_t>(std::stoul(idStr));
++            auto objPath = std::filesystem::path(baseEntryPath) / idStr;
++            lastEntryId = std::max(lastEntryId, entryId);
++
++            std::ifstream cperlogFile(p.path().string());
++            nlohmann::json j;
++            cperlogFile >> j;
++            cperlogFile.close();
++
++            std::string severity(j.contains("Severity")
++                                     ? j["Severity"].get<std::string>()
++                                     : "Unknown");
++            std::string primaryLogId(j.contains("PrimaryLogId")
++                                         ? j["PrimaryLogId"].get<std::string>()
++                                         : "");
++            std::string eventType(
++                j.contains("Type") ? j["Type"].get<std::string>() : "");
++            std::string originatorId(j.contains("OriginatorId")
++                                         ? j["OriginatorId"].get<std::string>()
++                                         : "");
++
++            FaultLogType entryType = FaultLogType::Crashdump;
++            if (eventType == "CPER")
++            {
++                entryType = FaultLogType::CPER;
++            }
++
++            // Determine the approximate time when the log was generated
++            // by the time when the file was last changed
++            // note: there is an error, it can only be accurate to the second
++            uint64_t timestamp =
++                std::chrono::duration_cast<std::chrono::microseconds>(
++                    std::filesystem::last_write_time(p.path())
++                        .time_since_epoch())
++                    .count() -
++                sinceUTC;
++
++            createEntry(entryId, timestamp, entryType, primaryLogId, severity,
++                        originatorId);
++        }
++    }
++}
++
++void Manager::deleteAll()
++{
++    std::vector<std::map<uint32_t, std::unique_ptr<phosphor::dump::Entry>>*>
++        entriesPtr = {&entries, &minorEntries};
++    for (auto p : entriesPtr)
++    {
++        auto iter = p->begin();
++        while (iter != p->end())
++        {
++            auto& entry = iter->second;
++            ++iter;
++            entry->delete_();
++        }
++    }
++}
++
++void Manager::createEntry(
++    uint32_t& entryId, uint64_t& timestamp, FaultLogType& entryType,
++    const std::string& primaryLogId, const std::string& severity,
++    const std::string& originatorId)
++{
++    auto idString = std::to_string(entryId);
++    auto objPath = std::filesystem::path(baseEntryPath) / idString;
++
++    std::filesystem::path faultLogFilePath(
++        std::string(FAULTLOG_DUMP_PATH) + idString);
++    try
++    {
++        std::map<uint32_t, std::unique_ptr<phosphor::dump::Entry>>* entriesPtr;
++        if (severity == "OK")
++        {
++            entriesPtr = &minorEntries;
++        }
++        else
++        {
++            entriesPtr = &entries;
++        }
++
++        entriesPtr->insert(std::make_pair(
++            entryId,
++            std::make_unique<faultlog::Entry>(
++                bus, objPath.c_str(), entryId, timestamp,
++                std::filesystem::file_size(faultLogFilePath), faultLogFilePath,
++                phosphor::dump::OperationStatus::Completed, originatorId,
++                originatorTypes::Internal, entryType, primaryLogId, *this,
++                entriesPtr)));
++
++        if (entryType == FaultLogType::CPER)
++        {
++            auto it = entriesPtr->find(entryId);
++            if (it != entriesPtr->end())
++            {
++                it->second->initiateOffload(
++                    CPER_FILE_PATH +
++                    primaryLogId.substr(0, primaryLogId.rfind('@')));
++            }
++        }
++
++        lg2::info("[createEntry] entryId({ENTRY_ID}),entryType({ENTRY_TYPE}),"
++                  "primaryLogId({PRIMARY_LOG_ID})",
++                  "ENTRY_ID", entryId, "ENTRY_TYPE", entryType,
++                  "PRIMARY_LOG_ID", primaryLogId);
++    }
++    catch (const std::invalid_argument& e)
++    {
++        lg2::error("Error in creating dump entry, errormsg({ERROR_MESG}),"
++                   "OBJECTPATH({OBJECT_PATH}), ID({ENTRY_ID})",
++                   "ERROR_MESG", e.what(), "OBJECT_PATH", objPath.c_str(),
++                   "ENTRY_ID", entryId);
++        elog<InternalFailure>();
++    }
++}
++
+ } // namespace faultlog
+ } // namespace dump
+ } // namespace phosphor
+diff --git a/dump_manager_faultlog.hpp b/dump_manager_faultlog.hpp
+index c616e1bb..7f6e6310 100644
+--- a/dump_manager_faultlog.hpp
++++ b/dump_manager_faultlog.hpp
+@@ -3,6 +3,7 @@
+ #include "config.h"
+ 
+ #include "dump_manager.hpp"
++#include "faultlog_dump_entry.hpp"
+ 
+ #include <phosphor-logging/elog-errors.hpp>
+ #include <phosphor-logging/elog.hpp>
+@@ -61,13 +62,13 @@ class Manager :
+                 ec.message());
+         }
+     }
++    void checkCreateDumpParams(const phosphor::dump::DumpCreateParams& params,
++                               FaultLogType& entryType,
++                               std::string& primaryLogIdStr);
+ 
+-    void restore() override
+-    {
+-        // TODO phosphor-debug-collector/issues/21: Restore fault log entries
+-        // after service restart
+-        lg2::info("dump_manager_faultlog restore not implemented");
+-    }
++    void restore() override;
++
++    void deleteAll() override;
+ 
+     /** @brief Method to create a new fault log dump entry
+      *  @param[in] params - Key-value pair input parameters
+@@ -77,6 +78,15 @@ class Manager :
+     sdbusplus::object_path createDump(
+         phosphor::dump::DumpCreateParams params) override;
+ 
++    /** @brief Vector of saved CE CPER log entry dbus objects based on entry id
++     */
++    std::map<uint32_t, std::unique_ptr<phosphor::dump::Entry>> minorEntries;
++
++    void createEntry(uint32_t& entryId, uint64_t& timestamp,
++                     FaultLogType& entryType, const std::string& primaryLogId,
++                     const std::string& severity,
++                     const std::string& originatorId);
++
+   private:
+     /** @brief Path to the dump file*/
+     std::string dumpDir;
+diff --git a/faultlog_dump_entry.cpp b/faultlog_dump_entry.cpp
+index dfc69ca4..2f22f7bf 100644
+--- a/faultlog_dump_entry.cpp
++++ b/faultlog_dump_entry.cpp
+@@ -17,15 +17,18 @@ void Entry::delete_()
+     try
+     {
+         std::filesystem::remove(file);
++
++        if (type() == FaultLogType::CPER)
++        {
++            std::filesystem::remove(offloadUri());
++        }
++        parentMapPtr->erase(id);
+     }
+     catch (const std::filesystem::filesystem_error& e)
+     {
+         // Log Error message and continue
+         lg2::error("Failed to delete dump file, errormsg: {ERROR}", "ERROR", e);
+     }
+-
+-    // Remove Dump entry D-bus object
+-    phosphor::dump::Entry::delete_();
+ }
+ 
+ } // namespace faultlog
+diff --git a/faultlog_dump_entry.hpp b/faultlog_dump_entry.hpp
+index 44fcfc65..55e5c68a 100644
+--- a/faultlog_dump_entry.hpp
++++ b/faultlog_dump_entry.hpp
+@@ -4,6 +4,9 @@
+ 
+ #include <sdbusplus/bus.hpp>
+ #include <sdbusplus/server/object.hpp>
++#include <xyz/openbmc_project/Common/FaultLogType/server.hpp>
++#include <xyz/openbmc_project/Dump/Entry/FaultLog/server.hpp>
++#include <xyz/openbmc_project/Dump/Entry/server.hpp>
+ #include <xyz/openbmc_project/Object/Delete/server.hpp>
+ #include <xyz/openbmc_project/Time/EpochTime/server.hpp>
+ 
+@@ -18,10 +21,18 @@ namespace faultlog
+ template <typename T>
+ using ServerObject = typename sdbusplus::server::object_t<T>;
+ 
++using EntryIfaces = sdbusplus::server::object_t<
++    sdbusplus::xyz::openbmc_project::Dump::Entry::server::FaultLog>;
++
++using FaultLogType = sdbusplus::xyz::openbmc_project::Common::server::
++    FaultLogType::FaultLogTypes;
++
++class Manager;
++
+ /** @class Entry
+  *  @brief OpenBMC Fault Log Dump Entry implementation.
+  */
+-class Entry : virtual public phosphor::dump::Entry
++class Entry : virtual public EntryIfaces, virtual public phosphor::dump::Entry
+ {
+   public:
+     Entry() = delete;
+@@ -44,19 +55,36 @@ class Entry : virtual public phosphor::dump::Entry
+      *  @param[in] originatorType - Originator type
+      *  @param[in] parent - The dump entry's parent.
+      */
+-    Entry(sdbusplus::bus_t& bus, const std::string& objPath, uint32_t dumpId,
+-          uint64_t timeStamp, uint64_t fileSize,
+-          const std::filesystem::path& file,
+-          phosphor::dump::OperationStatus status, std::string originatorId,
+-          originatorTypes originatorType, phosphor::dump::Manager& parent) :
++    Entry(
++        sdbusplus::bus_t& bus, const std::string& objPath, uint32_t dumpId,
++        uint64_t timeStamp, uint64_t fileSize,
++        const std::filesystem::path& file,
++        phosphor::dump::OperationStatus status, std::string originatorId,
++        originatorTypes originatorType, FaultLogType entryType,
++        const std::string& primaryLogIdStr, phosphor::dump::Manager& parent,
++        std::map<uint32_t, std::unique_ptr<phosphor::dump::Entry>>* parentMap) :
++        EntryIfaces(bus, objPath.c_str(), EntryIfaces::action::defer_emit),
+         phosphor::dump::Entry(bus, objPath.c_str(), dumpId, timeStamp, fileSize,
+                               file, status, originatorId, originatorType,
+-                              parent)
+-    {}
++                              parent),
++        parentMapPtr(parentMap), file(file)
++    {
++        type(entryType);
++        primaryLogId(primaryLogIdStr);
++
++        // Emit deferred signal.
++        this->phosphor::dump::faultlog::EntryIfaces::emit_object_added();
++    }
+ 
+     /** @brief Delete this d-bus object.
+      */
+     void delete_() override;
++
++    std::map<uint32_t, std::unique_ptr<phosphor::dump::Entry>>* parentMapPtr;
++
++  private:
++    /** @Dump file path */
++    std::filesystem::path file;
+ };
+ 
+ } // namespace faultlog
+diff --git a/meson.build b/meson.build
+index b9337fea..35dd0be8 100644
+--- a/meson.build
++++ b/meson.build
+@@ -163,7 +163,21 @@ conf_data.set(
+     get_option('dump-rotate-config').allowed(),
+     description: 'Turn on rotate config for bmc dump',
+ )
+-
++conf_data.set(
++    'MAX_TOTAL_FAULT_LOG_ENTRIES',
++    get_option('MAX_TOTAL_FAULT_LOG_ENTRIES'),
++    description : 'Maximum number of fault log entries including those specially saved',
++)
++conf_data.set(
++    'MAX_CE_CPER_LOG_ENTRIES',
++    get_option('MAX_CE_CPER_LOG_ENTRIES'),
++    description : 'Maximum number of ce cper log entries including those specially saved',
++)
++conf_data.set_quoted(
++    'CPER_FILE_PATH',
++    get_option('CPER_FILE_PATH'),
++    description : 'Directory where cper file are placed',
++)
+ conf_data.set_quoted(
+     'SYSTEM_DUMP_OBJPATH',
+     get_option('SYSTEM_DUMP_OBJPATH'),
+diff --git a/meson.options b/meson.options
+index 9b884280..d9060640 100644
+--- a/meson.options
++++ b/meson.options
+@@ -143,6 +143,25 @@ option(
+     description: 'The fault log dump entry D-Bus object path',
+ )
+ 
++option(
++    'MAX_TOTAL_FAULT_LOG_ENTRIES',
++    type : 'integer',
++    value : 2000,
++    description : 'Maximum number of fault log entries including those specially saved',
++)
++option(
++    'MAX_CE_CPER_LOG_ENTRIES',
++    type : 'integer',
++    value : 100,
++    description : 'Maximum number of fault log entries including those specially saved',
++)
++option(
++    'CPER_FILE_PATH',
++    type : 'string',
++    value : '/var/log/ras/',
++    description : 'Directory where cper file are placed',
++)
++
+ # Configurations for openpower-dump extension
+ 
+ # System dump options

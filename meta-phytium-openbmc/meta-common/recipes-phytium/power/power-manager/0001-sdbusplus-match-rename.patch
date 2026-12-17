@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fky <fky@local>
+Date: Wed, 16 Dec 2026 00:00:00 +0800
+Subject: [PATCH] sdbusplus: use sdbusplus::match
+
+sdbusplus renamed sdbusplus::bus::match::match to sdbusplus::match
+(bus/match.hpp: using match_t = sdbusplus::match).
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+diff --git a/policy/policy.cpp b/policy/policy.cpp
+index a6c32be..8ea0807 100644
+--- a/policy/policy.cpp
++++ b/policy/policy.cpp
+@@ -45,10 +45,10 @@ ManagerPolicy::ManagerPolicy(std::shared_ptr<sdbusplus::asio::connection> conn,
+     Dbus(conn), _obj(conn), _timer(conn->get_io_context()),
+     _policyIntf(_obj.add_interface(Control::controlPath,
+                                    "xyz.openbmc_project.Control.PowerLimit")),
+-    _powerCapMatch(std::move(std::make_unique<sdbusplus::bus::match_t>(
++    _powerCapMatch(std::move(std::make_unique<sdbusplus::match>(
+         *conn, propertiesChanged(powerCapPath, powerCapIntf),
+         [this](sdbusplus::message::message& m) { propertyMatch(m); }))),
+-    _hostStateMatch(std::move(std::make_unique<sdbusplus::bus::match_t>(
++    _hostStateMatch(std::move(std::make_unique<sdbusplus::match>(
+         *conn, propertiesChanged(hostStatePath, hostStateIntf),
+         [this](sdbusplus::message::message& m) { propertyMatch(m); }))),
+     _cachedValue(0), _header(moduleInfo.header), _powerCap(0),
+diff --git a/policy/policy.hpp b/policy/policy.hpp
+index 0057440..f2fc8d4 100644
+--- a/policy/policy.hpp
++++ b/policy/policy.hpp
+@@ -52,8 +52,8 @@ class ManagerPolicy : public Dbus
+     sdbusplus::asio::object_server _obj;
+     boost::asio::steady_timer _timer;
+     std::shared_ptr<sdbusplus::asio::dbus_interface> _policyIntf;
+-    std::unique_ptr<sdbusplus::bus::match::match> _powerCapMatch;
+-    std::unique_ptr<sdbusplus::bus::match::match> _hostStateMatch;
++    std::unique_ptr<sdbusplus::match> _powerCapMatch;
++    std::unique_ptr<sdbusplus::match> _hostStateMatch;
+     double _cachedValue;
+     ModuleHeader _header;
+     uint32_t _powerCap;

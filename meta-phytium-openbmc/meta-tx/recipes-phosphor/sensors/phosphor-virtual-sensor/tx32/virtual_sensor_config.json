@@ -1,0 +1,114 @@
+[
+    {
+        "Desc":
+        {
+            "Name": "CPU_Temp",
+            "SensorType": "temperature",
+            "MaxValue":85,
+            "MinValue":0
+        },
+        "Params":
+        {
+            "DbusParam":
+            [
+                {
+                    "ParamName": "CPU0",
+                    "Desc":
+                    {
+                        "Name": "CPU0_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "CPU1",
+                    "Desc":
+                    {
+                        "Name": "CPU1_Temp",
+                        "SensorType": "temperature"
+                    }
+                }
+            ]
+        },
+        "Expression": "maxIgnoreNaN(CPU0, CPU1)"
+    },
+    {
+        "Desc":
+        {
+            "Name": "Board_Ambient_Temp",
+            "SensorType": "temperature",
+            "MaxValue":85,
+            "MinValue":0
+        },
+        "Params":
+        {
+            "DbusParam":
+            [
+                {
+                    "ParamName": "A0",
+                    "Desc":
+                    {
+                        "Name": "CPU1_Ambient_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A1",
+                    "Desc":
+                    {
+                        "Name": "CPU0_Ambient_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+		{
+                    "ParamName": "A2",
+                    "Desc":
+                    {
+                        "Name": "Board_Center_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+{
+                    "ParamName": "A3",
+                    "Desc":
+                    {
+                        "Name": "Outlet_Air0_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A4",
+                    "Desc":
+                    {
+                        "Name": "Bmc_Board_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A5",
+                    "Desc":
+                    {
+                        "Name": "MCIO_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A6",
+                    "Desc":
+                    {
+                        "Name": "CPU0_PCIE_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A7",
+                    "Desc":
+                    {
+                        "Name": "CPU1_PCIE_Temp",
+                        "SensorType": "temperature"
+                    }
+                }
+            ]
+        },
+        "Expression": "maxIgnoreNaN(A0, A1, A2, A3, A4, A5, A6, A7)"
+    }
+]

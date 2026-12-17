@@ -1,0 +1,31 @@
+From 6120ba7e2ec9951f9173b0ed16f501d2a422736b Mon Sep 17 00:00:00 2001
+From: wangzc <wangzhicheng@phytium.com.cn>
+Date: Mon, 20 Feb 2023 15:25:53 +0800
+Subject: [PATCH] asn1: Modify structure counter64 byte size
+
+On 64-bit machines, u_long accounts for 8 bytes of data,
+while the original counter64 accounts for 16 byte of data.
+It can not represent 64-bit data.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: wangzc <wangzhicheng@phytium.com.cn>
+---
+ include/net-snmp/library/asn1.h | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/include/net-snmp/library/asn1.h b/include/net-snmp/library/asn1.h
+index 227ee78..e7f9bb2 100644
+--- a/include/net-snmp/library/asn1.h
++++ b/include/net-snmp/library/asn1.h
+@@ -77,8 +77,8 @@ SOFTWARE.
+ #define IS_EXTENSION_ID(byte)	(((byte) & ASN_EXTENSION_ID) == ASN_EXTENSION_ID)
+
+     struct counter64 {
+-        u_long          high;
+-        u_long          low;
++      unsigned int high;
++      unsigned int low;
+     };
+
+ #ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES

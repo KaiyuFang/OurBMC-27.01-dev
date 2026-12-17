@@ -1,0 +1,81 @@
+{
+    "samplePeriod": 1,
+    "errorDerivativeCoeff": 0.1,
+    "powerLimitMin": 340,
+    "permissibleErrorCoeff": 0.03,
+    "modules": [
+        {
+            "name": "chassis_fan",
+            "min": 80,
+            "max": 320,
+            "level": 0,
+            "type": "Fan",
+            "zone": [
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM1",
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM2",
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM3",
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM4"
+            ],
+            "pid": {
+                "outputMin": 10,
+                "outputMax": 255,
+                "proportionalCoeff": 0.25,
+                "integralCoeff": 0.35,
+                "integralLimitMin": 10,
+                "integralLimitMax": 255,
+                "derivativeCoeff": 0.5
+            }
+        },
+        {
+            "name": "cpu_fan",
+            "min": 40,
+            "max": 160,
+            "level": 1,
+            "type": "Fan",
+            "zone": [
+                "/xyz/openbmc_project/control/fanpwm/CPU0_PWM",
+                "/xyz/openbmc_project/control/fanpwm/CPU1_PWM"
+            ],
+            "pid": {
+                "outputMin": 10,
+                "outputMax": 255,
+                "proportionalCoeff": 0.3,
+                "integralCoeff": 0.35,
+                "integralLimitMin": 10,
+                "integralLimitMax": 255,
+                "derivativeCoeff": 0.5
+            }
+        },
+        {
+            "name": "cpu",
+            "min": 30,
+            "max": 300,
+            "level": 2,
+            "type": "SE",
+            "outputMin": 500,
+            "outputMax": 2600,
+            "stepwise": {
+                "370": 500,
+                "373": 550,
+                "377": 600,
+                "421": 750,
+                "442": 800,
+                "445": 850,
+                "448": 900,
+                "452": 1000,
+                "456": 1200,
+                "470": 1500,
+                "475": 1550,
+                "478": 1600,
+                "480": 1650,
+                "481": 1700,
+                "482": 1750,
+                "483": 1800,
+                "484": 1850,
+                "493": 1900,
+                "513": 2450,
+		"520": 2600
+            }
+        }
+    ]
+}

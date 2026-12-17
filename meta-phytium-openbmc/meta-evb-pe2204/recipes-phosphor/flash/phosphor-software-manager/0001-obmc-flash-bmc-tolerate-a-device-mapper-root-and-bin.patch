@@ -1,0 +1,77 @@
+From 87e68e63bba6451a5f6d86ae73366fe1b9f876a9 Mon Sep 17 00:00:00 2001
+From: wangzc <wangzhicheng@phytium.com.cn>
+Date: Sat, 10 Oct 2026 10:47:39 +0800
+Subject: [PATCH] obmc-flash-bmc: tolerate a device-mapper root and bind-mount
+ it
+
+When the running root is a dm-verity device-mapper target, the
+underlying eMMC partition is held exclusively and cannot be mounted again
+("Can't open blockdev"); mount the primary side only if possible and
+otherwise bind-mount the running root.  The running side is taken from the
+U-Boot "bootside" environment variable instead of being inferred from the
+root mount, which no longer works once root is /dev/mapper/rootfs.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: wangzc <wangzhicheng@phytium.com.cn>
+---
+ bmc/obmc-flash-bmc | 35 +++++++++++++++++++++--------------
+ 1 file changed, 21 insertions(+), 14 deletions(-)
+
+diff --git a/bmc/obmc-flash-bmc b/bmc/obmc-flash-bmc
+index f9cc4e25..31477f0f 100644
+--- a/bmc/obmc-flash-bmc
++++ b/bmc/obmc-flash-bmc
+@@ -524,20 +524,19 @@ function cmp_uboot() {
+ # The eMMC partition labels for the kernel and rootfs are boot-a/b and rofs-a/b.
+ # Return the label (a or b) for the running partition.
+ function mmc_get_primary_label() {
+-    # Get root device /dev/mmcblkpX
+-    rootmatch=" on / "
+-    root="$(mount | grep "${rootmatch}")"
+-    # shellcheck disable=SC2295
+-    root="${root%${rootmatch}*}"
++    # The running side is recorded in U-Boot env "bootside" (a or b).
++    # Use it directly instead of inferring from the root mount, which fails
++    # when root is a device-mapper target (/dev/mapper/rootfs).
++    bootside="$(fw_printenv -n bootside 2>/dev/null)" || true
+
+-    # Find the device label
+-    if [[ $(readlink -f /dev/disk/by-partlabel/rofs-a) == "${root}" ]]; then
+-        echo "a"
+-    elif [[ $(readlink -f /dev/disk/by-partlabel/rofs-b) == "${root}" ]]; then
+-        echo "b"
+-    else
+-        echo ""
+-    fi
++    case "${bootside}" in
++        a|b)
++            echo "${bootside}"
++            ;;
++        *)
++            echo ""
++            ;;
++    esac
+ }
+
+ # The eMMC partition labels for the kernel and rootfs are boot-a/b and rofs-a/b.
+@@ -570,7 +569,15 @@ function mmc_mount() {
+     mkdir -p "${primaryDir}"
+     mkdir -p "${secondaryDir}"
+
+-    mount PARTLABEL=rofs-"${primaryId}" "${primaryDir}" -t ext4 -o ro || rmdir "${primaryDir}"
++    # The primary side is the running rootfs. When it is backed by a
++    # device-mapper target (e.g. /dev/mapper/rootfs), the underlying eMMC
++    # partition is held exclusively and cannot be mounted again ("Can't open
++    # blockdev"). In that case bind-mount the running root instead.
++    if ! mount PARTLABEL=rofs-"${primaryId}" "${primaryDir}" -t ext4 -o ro 2>/dev/null; then
++        if ! mount --bind / "${primaryDir}"; then
++            rmdir "${primaryDir}"
++        fi
++    fi
+     mount PARTLABEL=rofs-"${secondaryId}" "${secondaryDir}" -t ext4 -o ro || rmdir "${secondaryDir}"
+ }
+
+--
+2.23.0
+

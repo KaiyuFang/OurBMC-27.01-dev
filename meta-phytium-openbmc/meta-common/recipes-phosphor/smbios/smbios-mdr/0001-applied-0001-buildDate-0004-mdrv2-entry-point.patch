@@ -1,0 +1,118 @@
+From a0d2db37a89b19d776f6a1afb0cf1d5c03572044 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:55:20 +0800
+Subject: [PATCH] applied: 0001 buildDate + 0004 mdrv2 entry point
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ include/system.hpp | 13 +++++++++++--
+ src/mdrv2.cpp      | 12 +++++++-----
+ src/system.cpp     | 19 +++++++++++++++++++
+ 3 files changed, 37 insertions(+), 7 deletions(-)
+
+diff --git a/include/system.hpp b/include/system.hpp
+index 0aaaf73..0242588 100644
+--- a/include/system.hpp
++++ b/include/system.hpp
+@@ -19,6 +19,7 @@
+ 
+ #include <sdbusplus/asio/connection.hpp>
+ #include <xyz/openbmc_project/Common/UUID/server.hpp>
++#include <xyz/openbmc_project/Inventory/Decorator/Asset/server.hpp>
+ #include <xyz/openbmc_project/Inventory/Decorator/Revision/server.hpp>
+ 
+ namespace phosphor
+@@ -30,8 +31,10 @@ namespace smbios
+ class System :
+     sdbusplus::server::object_t<
+         sdbusplus::server::xyz::openbmc_project::common::UUID>,
+-    sdbusplus::server::object_t<
+-        sdbusplus::server::xyz::openbmc_project::inventory::decorator::Revision>
++    sdbusplus::server::object_t<sdbusplus::server::xyz::openbmc_project::
++                                    inventory::decorator::Revision>,
++    sdbusplus::server::object::object<
++        sdbusplus::xyz::openbmc_project::Inventory::Decorator::server::Asset>
+ {
+   public:
+     System() = delete;
+@@ -50,18 +53,24 @@ class System :
+         sdbusplus::server::object_t<sdbusplus::server::xyz::openbmc_project::
+                                         inventory::decorator::Revision>(
+             *bus, objPath.c_str()),
++        sdbusplus::server::object::object<
++            sdbusplus::xyz::openbmc_project::Inventory::Decorator::server::
++                Asset>(*bus, objPath.c_str()),
+         bus(std::move(bus)), path(std::move(objPath)),
+         storage(smbiosTableStorage), smbiosFilePath(std::move(filePath))
+     {
+         std::string input = "0";
+         uuid(input);
+         version("0.00");
++        buildDate("0");
+     }
+ 
+     std::string uuid(std::string value) override;
+ 
+     std::string version(std::string value) override;
+ 
++    std::string buildDate(std::string value) override;
++
+     std::shared_ptr<sdbusplus::asio::connection> bus;
+ 
+   private:
+diff --git a/src/mdrv2.cpp b/src/mdrv2.cpp
+index a6cd342..10d1f8b 100644
+--- a/src/mdrv2.cpp
++++ b/src/mdrv2.cpp
+@@ -832,11 +832,13 @@ bool MDRV2::agentSynchronizeData()
+         return false;
+     }
+ 
+-    if (!checkSMBIOSVersion(smbiosDir.dir[smbiosDirIndex].dataStorage))
+-    {
+-        lg2::error("Unsupported SMBIOS table version");
+-        return false;
+-    }
++    // To ensure compatibility with previous versions, remove the entry point
++    // verification for smbios.
++    // if (!checkSMBIOSVersion(smbiosDir.dir[smbiosDirIndex].dataStorage))
++    // {
++    //     lg2::error("Unsupported SMBIOS table version");
++    //     return false;
++    // }
+ 
+     if (0 == static_cast<uint8_t>(sdbusplus::server::xyz::openbmc_project::
+                                       smbios::MDRV2::directoryEntries()))
+diff --git a/src/system.cpp b/src/system.cpp
+index fa6f1d4..5361b9a 100644
+--- a/src/system.cpp
++++ b/src/system.cpp
+@@ -157,5 +157,24 @@ std::string System::version(std::string /* value */)
+         Revision::version(result);
+ }
+ 
++std::string System::buildDate(std::string /* value */)
++{
++    std::string result = "No data!";
++    uint8_t* dataIn = storage;
++    dataIn = getSMBIOSTypePtr(dataIn, biosType);
++    if (dataIn != nullptr)
++    {
++        auto assetInfo = reinterpret_cast<struct BIOSInfo*>(dataIn);
++        // uint8_t biosTime = assetInfo->releaseData;
++        result =
++            positionToString(assetInfo->releaseData, assetInfo->length, dataIn);
++
++        return sdbusplus::xyz::openbmc_project::Inventory::Decorator::server::
++            Asset::buildDate(result);
++    }
++    return sdbusplus::xyz::openbmc_project::Inventory::Decorator::server::
++        Asset::buildDate(result);
++}
++
+ } // namespace smbios
+ } // namespace phosphor
+-- 
+2.43.0
+

@@ -1,0 +1,332 @@
+From 6954b04a66d9ba0aaa69d907f7cea5b63b0ce936 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:44:32 +0800
+Subject: [PATCH] rebase: 0002 FanMain Phytium fan
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ src/PwmSensor.cpp      |   9 ++-
+ src/PwmSensor.hpp      |   4 +-
+ src/fan/FanMain.cpp    | 165 +++++++++++++++++++++++++++++++++++------
+ src/fan/TachSensor.cpp |   2 +-
+ 4 files changed, 154 insertions(+), 26 deletions(-)
+
+diff --git a/src/PwmSensor.cpp b/src/PwmSensor.cpp
+index 828e79f..9bb896f 100644
+--- a/src/PwmSensor.cpp
++++ b/src/PwmSensor.cpp
+@@ -41,7 +41,7 @@ PwmSensor::PwmSensor(const std::string& pwmname, const std::string& sysPath,
+                      sdbusplus::asio::object_server& objectServer,
+                      const std::string& sensorConfiguration,
+                      const std::string& sensorType, bool isValueMutable) :
+-    sysPath(sysPath), objectServer(objectServer),
++    pwmMax(0.0), polarity(false), sysPath(sysPath), objectServer(objectServer),
+     name(sensor_paths::escapePathForDbus(pwmname))
+ {
+     // add interface under sensor and Control.FanPwm as Control is used
+@@ -221,6 +221,13 @@ uint32_t PwmSensor::getValue(bool errThrow)
+     try
+     {
+         uint32_t value = std::stoi(line);
++        if (polarity)
++        {
++            if (value && value != pwmMax)
++            {
++                value = pwmMax - value;
++            }
++        }
+         return value;
+     }
+     catch (const std::invalid_argument&)
+diff --git a/src/PwmSensor.hpp b/src/PwmSensor.hpp
+index a030d60..98d4050 100644
+--- a/src/PwmSensor.hpp
++++ b/src/PwmSensor.hpp
+@@ -17,6 +17,9 @@ class PwmSensor
+               const std::string& sensorType, bool isValueMutable = false);
+     ~PwmSensor();
+ 
++    double pwmMax;
++    bool polarity;
++
+   private:
+     std::string sysPath;
+     sdbusplus::asio::object_server& objectServer;
+@@ -25,7 +28,6 @@ class PwmSensor
+     std::shared_ptr<sdbusplus::asio::dbus_interface> controlInterface;
+     std::shared_ptr<sdbusplus::asio::dbus_interface> association;
+     std::shared_ptr<sdbusplus::asio::dbus_interface> valueMutabilityInterface;
+-    double pwmMax;
+     void setValue(uint32_t value);
+     uint32_t getValue(bool errThrow = true);
+ };
+diff --git a/src/fan/FanMain.cpp b/src/fan/FanMain.cpp
+index a978661..62bddbe 100644
+--- a/src/fan/FanMain.cpp
++++ b/src/fan/FanMain.cpp
+@@ -56,7 +56,7 @@
+ 
+ // The following two structures need to be consistent
+ static constexpr auto sensorTypes = std::to_array<std::string_view>(
+-    {"AspeedFan", "I2CFan", "NuvotonFan", "HPEFan"});
++    {"AspeedFan", "I2CFan", "NuvotonFan", "HPEFan", "PhytiumFan"});
+ 
+ enum FanTypes
+ {
+@@ -64,6 +64,7 @@ enum FanTypes
+     i2c,
+     nuvoton,
+     hpe,
++    phytium,
+     max,
+ };
+ 
+@@ -84,7 +85,8 @@ static const std::map<std::string, FanTypes> compatibleFanTypes = {
+     {"aspeed,ast2700-pwm-tach", FanTypes::aspeed},
+     {"nuvoton,npcm750-pwm-fan", FanTypes::nuvoton},
+     {"nuvoton,npcm845-pwm-fan", FanTypes::nuvoton},
+-    {"hpe,gxp-fan-ctrl", FanTypes::hpe}
++    {"hpe,gxp-fan-ctrl", FanTypes::hpe},
++    {"phytium,tacho", FanTypes::phytium}
+     // add compatible string here for new fan type
+ };
+ 
+@@ -122,6 +124,77 @@ FanTypes getFanType(const std::filesystem::path& parentPath)
+ 
+     return FanTypes::i2c;
+ }
++size_t getPhytiumFanIndex(const std::filesystem::path& parentPath)
++{
++    std::filesystem::path linkPath = parentPath / "device";
++    std::string canonical = std::filesystem::read_symlink(linkPath);
++    size_t index;
++
++    if (canonical.ends_with(".tacho"))
++    {
++        canonical = "0x" + canonical.substr(9, 8);
++        index = std::stoul(canonical, 0, 16);
++        // Phytium tacho base register: 0x28054000
++        index = (index >> 12) - 0x28054;
++        if (index >= 38)
++        {
++            index = 0xFF;
++        }
++    }
++    return index;
++}
++
++void createPwm(std::filesystem::path& dutyCyclePath, size_t pwmNum, int period,
++               int dutyCycle)
++{
++    std::filesystem::path pwmChipPath =
++        "/sys/class/pwm/pwmchip" + std::to_string(pwmNum / 2 * 2);
++    std::filesystem::path pwmPath =
++        pwmChipPath / ("pwm" + std::to_string(pwmNum));
++
++    // If pwm does not exist, it is generated.
++    if (!std::filesystem::exists(pwmPath))
++    {
++        std::filesystem::path exportPwmPath = pwmChipPath / "export";
++
++        std::ofstream exportPwm(exportPwmPath);
++        if (!exportPwm.good())
++        {
++            lg2::error("Error open '{PATH}'", "PATH", exportPwmPath);
++            return;
++        }
++
++        exportPwm << (pwmNum % 2);
++        exportPwm.close();
++    }
++
++    // Sets the default value of PWM.
++    std::filesystem::path periodPath = pwmPath / "period";
++    std::filesystem::path enablePath = pwmPath / "enable";
++    dutyCyclePath = pwmPath / "duty_cycle";
++
++    std::ofstream periodStream(periodPath);
++    std::ofstream dutyCycleStream(dutyCyclePath);
++    std::ofstream enable(enablePath);
++    if (!periodStream.good() || !dutyCycleStream.good() || !enable.good())
++    {
++        lg2::error("Error write PWM path");
++        return;
++    }
++
++    // Set the period
++    periodStream << period;
++    periodStream.close();
++
++    // Set the high level time
++    dutyCycleStream << dutyCycle;
++    dutyCycleStream.close();
++
++    // enabled
++    enable << 1;
++    enable.close();
++}
++
+ void enablePwm(const std::filesystem::path& filePath)
+ {
+     std::fstream enableFile(filePath, std::ios::in | std::ios::out);
+@@ -297,7 +370,7 @@ void createSensors(
+         bool firstScan = sensorsChanged == nullptr;
+         std::vector<std::filesystem::path> paths;
+         if (!findFiles(std::filesystem::path("/sys/class/hwmon"),
+-                       R"(fan\d+_input)", paths))
++                       R"(fan\d*_input)", paths))
+         {
+             lg2::error("No fan sensors in system");
+             return;
+@@ -307,18 +380,31 @@ void createSensors(
+         // configuration
+         for (const auto& path : paths)
+         {
+-            std::smatch match;
+-            std::string pathStr = path.string();
+-
+-            std::regex_search(pathStr, match, inputRegex);
+-            std::string indexStr = *(match.begin() + 1);
+-
+             std::filesystem::path directory = path.parent_path();
+             FanTypes fanType = getFanType(directory);
+             std::string cfgIntf = configInterfaceName(sensorTypes[fanType]);
++            size_t index = 0xff;
++
++            if (fanType == FanTypes::phytium)
++            {
++                index = getPhytiumFanIndex(directory);
++                if (index == 0xff)
++                {
++                    // No match was found, or the match was incorrect.
++                    continue;
++                }
++            }
++            else
++            {
++                std::smatch match;
++                std::string pathStr = path.string();
++
++                std::regex_search(pathStr, match, inputRegex);
++                std::string indexStr = *(match.begin() + 1);
+ 
+-            // convert to 0 based
+-            size_t index = std::stoul(indexStr) - 1;
++                // convert to 0 based
++                index = std::stoul(indexStr) - 1;
++            }
+ 
+             std::string_view baseType;
+             const SensorData* sensorData = nullptr;
+@@ -352,7 +438,8 @@ void createSensors(
+                     continue;
+                 }
+                 if (fanType == FanTypes::aspeed ||
+-                    fanType == FanTypes::nuvoton || fanType == FanTypes::hpe)
++                    fanType == FanTypes::nuvoton || fanType == FanTypes::hpe ||
++                    fanType == FanTypes::phytium)
+                 {
+                     // there will be only 1 aspeed or nuvoton or hpe sensor
+                     // object in sysfs, we found the fan
+@@ -551,6 +638,8 @@ void createSensors(
+             std::optional<std::string> led;
+             std::string pwmName;
+             std::filesystem::path pwmPath;
++            // Default not at full speed.
++            double period = 200000.0, dutyCycle = period / 2.0;
+ 
+             // The Mutable parameter is optional, defaulting to false
+             bool isValueMutable = false;
+@@ -561,19 +650,40 @@ void createSensors(
+                 {
+                     size_t pwm = std::visit(VariantToUnsignedIntVisitor(),
+                                             findPwm->second);
+-                    if (!findPwmPath(directory, pwm, pwmPath))
++
++                    if (fanType == FanTypes::phytium)
+                     {
+-                        lg2::error(
+-                            "Connector for '{NAME}' no pwm channel found!",
+-                            "NAME", sensorName);
+-                        continue;
++                        auto findPeriod = connector->second.find("Period");
++                        if (findPeriod != connector->second.end())
++                        {
++                            period = std::visit(VariantToDoubleVisitor(),
++                                                findPeriod->second);
++                        }
++                        auto findDutyCycle =
++                            connector->second.find("DutyCycle");
++                        if (findDutyCycle != connector->second.end())
++                        {
++                            dutyCycle = std::visit(VariantToDoubleVisitor(),
++                                                   findDutyCycle->second);
++                        }
++                        createPwm(pwmPath, pwm, period, dutyCycle);
+                     }
++                    else
++                    {
++                        if (!findPwmPath(directory, pwm, pwmPath))
++                        {
++                            lg2::error(
++                                "Connector for '{NAME}' no pwm channel found!",
++                                "NAME", sensorName);
++                            continue;
++                        }
+ 
+-                    std::filesystem::path pwmEnableFile =
+-                        "pwm" + std::to_string(pwm + 1) + "_enable";
+-                    std::filesystem::path enablePath =
+-                        pwmPath.parent_path() / pwmEnableFile;
+-                    enablePwm(enablePath);
++                        std::filesystem::path pwmEnableFile =
++                            "pwm" + std::to_string(pwm + 1) + "_enable";
++                        std::filesystem::path enablePath =
++                            pwmPath.parent_path() / pwmEnableFile;
++                        enablePwm(enablePath);
++                    }
+ 
+                     /* use pwm name override if found in configuration else
+                      * use default */
+@@ -625,7 +735,10 @@ void createSensors(
+ 
+             findLimits(limits, baseConfiguration);
+ 
+-            enableFanInput(path);
++            if (fanType != FanTypes::phytium)
++            {
++                enableFanInput(path);
++            }
+ 
+             auto& tachSensor = tachSensors[sensorName];
+             tachSensor = nullptr;
+@@ -642,6 +755,12 @@ void createSensors(
+                 pwmSensors[pwmPath] = std::make_unique<PwmSensor>(
+                     pwmName, pwmPath, dbusConnection, objectServer,
+                     *interfacePath, "Fan", isValueMutable);
++
++                if (fanType == FanTypes::phytium)
++                {
++                    pwmSensors[pwmPath]->pwmMax = period;
++                    pwmSensors[pwmPath]->polarity = true;
++                }
+             }
+         }
+ 
+diff --git a/src/fan/TachSensor.cpp b/src/fan/TachSensor.cpp
+index 3a65741..b1fd695 100644
+--- a/src/fan/TachSensor.cpp
++++ b/src/fan/TachSensor.cpp
+@@ -42,7 +42,7 @@
+ #include <utility>
+ #include <vector>
+ 
+-static constexpr unsigned int pwmPollMs = 500;
++static constexpr unsigned int pwmPollMs = 1000;
+ 
+ TachSensor::TachSensor(
+     const std::string& path, std::string_view objectType,
+-- 
+2.43.0
+

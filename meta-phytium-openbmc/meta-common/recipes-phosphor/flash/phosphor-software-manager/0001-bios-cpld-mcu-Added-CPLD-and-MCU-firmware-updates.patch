@@ -1,0 +1,571 @@
+From c388b8af5039a76d6562c55bbe1060347a3dcdb7 Mon Sep 17 00:00:00 2001
+From: wangzc <wangzhicheng@phytium.com.cn>
+Date: Mon, 23 Mar 2026 11:22:44 +0800
+Subject: [PATCH] bios/cpld/mcu: Added CPLD and MCU firmware updates
+
+Based on the original BIOS update code, the CPLD and MCU
+updates are merged together to reduce redundant code.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: Tian Jingzai <tianjingzai@phytium.com.cn>
+Signed-off-by: wangzc <wangzhicheng@phytium.com.cn>
+Change-Id: I47a5c108019f29c81f676464c1c385be548ae6f9
+---
+ bmc/activation.cpp               | 75 ++++++++++++++++++++++----------
+ bmc/activation.hpp               | 15 ++++---
+ bmc/gen-bios-tar                 | 37 +++++++++++++---
+ bmc/item_updater.cpp             | 62 +++++++++++++++++++++-----
+ bmc/item_updater.hpp             | 28 ++++++------
+ bmc/meson.build                  | 18 ++++++++
+ bmc/obmc-update-cpld@.service.in |  7 +++
+ bmc/obmc-update-mcu@.service.in  |  7 +++
+ meson.options                    | 26 +++++++++++
+ 9 files changed, 218 insertions(+), 57 deletions(-)
+ create mode 100644 bmc/obmc-update-cpld@.service.in
+ create mode 100644 bmc/obmc-update-mcu@.service.in
+
+diff --git a/bmc/activation.cpp b/bmc/activation.cpp
+index 11bc8ff8..bba33527 100644
+--- a/bmc/activation.cpp
++++ b/bmc/activation.cpp
+@@ -36,6 +36,18 @@ using InternalFailure =
+ namespace control = sdbusplus::server::xyz::openbmc_project::control;
+ #endif
+ 
++static const std::map<VersionPurpose, std::string> services = {
++#ifdef HOST_BIOS_UPGRADE
++    {VersionPurpose::Host, "obmc-flash-host-bios@"},
++#endif
++#ifdef HOST_CPLD_UPGRADE
++    {VersionPurpose::Cpld, "obmc-update-cpld@"},
++#endif
++#ifdef MCU_UPGRADE
++    {VersionPurpose::Mcu, "obmc-update-mcu@"},
++#endif
++    {VersionPurpose::Unknown, ""}};
++
+ void Activation::subscribeToSystemdSignals()
+ {
+     auto method = this->bus.new_method_call(SYSTEMD_BUSNAME, SYSTEMD_PATH,
+@@ -124,9 +136,11 @@ auto Activation::activation(Activations value) -> Activations
+                 std::make_unique<ActivationBlocksTransition>(bus, path);
+         }
+ 
+-#ifdef HOST_BIOS_UPGRADE
++#if defined(HOST_BIOS_UPGRADE) || defined(HOST_CPLD_UPGRADE) ||                \
++    defined(MCU_UPGRADE)
+         auto purpose = parent.versions.find(versionId)->second->purpose();
+-        if (purpose == VersionPurpose::Host)
++        if (purpose != VersionPurpose::Unknown &&
++            services.find(purpose) != services.end())
+         {
+             // Enable systemd signals
+             subscribeToSystemdSignals();
+@@ -134,8 +148,8 @@ auto Activation::activation(Activations value) -> Activations
+             // Set initial progress
+             activationProgress->progress(20);
+ 
+-            // Initiate image writing to flash
+-            flashWriteHost();
++            // Initiate image write
++            firmwareWrite(purpose);
+ 
+             return softwareServer::Activation::activation(value);
+         }
+@@ -313,11 +327,13 @@ void Activation::unitStateChange(sdbusplus::message_t& msg)
+         return;
+     }
+ 
+-#ifdef HOST_BIOS_UPGRADE
++#if defined(HOST_BIOS_UPGRADE) || defined(HOST_CPLD_UPGRADE) ||                \
++    defined(MCU_UPGRADE)
+     auto purpose = parent.versions.find(versionId)->second->purpose();
+-    if (purpose == VersionPurpose::Host)
++    if (purpose != VersionPurpose::Unknown &&
++        services.find(purpose) != services.end())
+     {
+-        onStateChangesBios(msg);
++        onFirmwareStateChanges(msg, purpose);
+         return;
+     }
+ #endif
+@@ -398,25 +414,34 @@ bool Activation::checkApplyTimeImmediate()
+     return false;
+ }
+ 
+-#ifdef HOST_BIOS_UPGRADE
+-void Activation::flashWriteHost()
++#if defined(HOST_BIOS_UPGRADE) || defined(HOST_CPLD_UPGRADE) ||                \
++    defined(MCU_UPGRADE)
++void Activation::firmwareWrite(VersionPurpose purpose)
+ {
+     auto method = bus.new_method_call(SYSTEMD_BUSNAME, SYSTEMD_PATH,
+                                       SYSTEMD_INTERFACE, "StartUnit");
+-    auto biosServiceFile = "obmc-flash-host-bios@" + versionId + ".service";
+-    method.append(biosServiceFile, "replace");
++    auto service = services.find(purpose);
++    if (service == services.end())
++    {
++        report<InternalFailure>();
++        return;
++    }
++
++    auto startService = service->second + versionId + ".service";
++    method.append(startService, "replace");
+     try
+     {
+         auto reply = bus.call(method);
+     }
+     catch (const sdbusplus::exception_t& e)
+     {
+-        error("Error in trying to upgrade Host Bios: {ERROR}", "ERROR", e);
++        error("Error in trying to upgrade firmware: {ERROR}", "ERROR", e);
+         report<InternalFailure>();
+     }
+ }
+ 
+-void Activation::onStateChangesBios(sdbusplus::message_t& msg)
++void Activation::onFirmwareStateChanges(sdbusplus::message_t& msg,
++                                        VersionPurpose purpose)
+ {
+     uint32_t newStateID{};
+     sdbusplus::object_path newStateObjPath;
+@@ -426,9 +451,15 @@ void Activation::onStateChangesBios(sdbusplus::message_t& msg)
+     // Read the msg and populate each variable
+     msg.read(newStateID, newStateObjPath, newStateUnit, newStateResult);
+ 
+-    auto biosServiceFile = "obmc-flash-host-bios@" + versionId + ".service";
++    auto service = services.find(purpose);
++    if (service == services.end() || purpose == VersionPurpose::Unknown)
++    {
++        report<InternalFailure>();
++        return;
++    }
++    auto serviceFile = service->second + versionId + ".service";
+ 
+-    if (newStateUnit == biosServiceFile)
++    if (newStateUnit == serviceFile)
+     {
+         // unsubscribe to systemd signals
+         unsubscribeFromSystemdSignals();
+@@ -441,23 +472,22 @@ void Activation::onStateChangesBios(sdbusplus::message_t& msg)
+             // Set Activation value to active
+             activation(softwareServer::Activation::Activations::Active);
+ 
+-            info("Bios upgrade completed successfully.");
+-            parent.biosVersion->version(
++            info("Firmware upgrade completed successfully.");
++            parent.firmwareVersions[purpose]->version(
+                 parent.versions.find(versionId)->second->version());
+-
+-            // Delete the uploaded activation
+-            ctx.spawn([](auto self) -> sdbusplus::async::task<> {
+-                self->parent.erase(self->versionId);
+-                co_return;
+-            }(this));
+         }
+         else if (newStateResult == "failed")
+         {
+             // Set Activation value to Failed
+             activation(softwareServer::Activation::Activations::Failed);
+ 
+-            error("Bios upgrade failed.");
++            error("Firmware upgrade failed.");
+         }
++        // Delete the uploaded activation
++        ctx.spawn([](auto self) -> sdbusplus::async::task<> {
++            self->parent.erase(self->versionId);
++            co_return;
++        }(this));
+     }
+ 
+     return;
+diff --git a/bmc/activation.hpp b/bmc/activation.hpp
+index 83a2ac89..90fe68da 100644
+--- a/bmc/activation.hpp
++++ b/bmc/activation.hpp
+@@ -4,6 +4,7 @@
+ 
+ #include "flash.hpp"
+ #include "utils.hpp"
++#include "version.hpp"
+ #include "xyz/openbmc_project/Software/ActivationProgress/server.hpp"
+ #include "xyz/openbmc_project/Software/RedundancyPriority/server.hpp"
+ 
+@@ -43,6 +44,8 @@ using ActivationProgressInherit = sdbusplus::server::object_t<
+     sdbusplus::server::xyz::openbmc_project::software::ActivationProgress>;
+ using ApplyTimeIntf =
+     sdbusplus::common::xyz::openbmc_project::software::ApplyTime;
++using VersionPurpose =
++    sdbusplus::server::xyz::openbmc_project::software::Version::VersionPurpose;
+ 
+ constexpr auto applyTimeImmediate =
+     "xyz.openbmc_project.Software.ApplyTime.RequestedApplyTimes.Immediate";
+@@ -251,12 +254,14 @@ class Activation : public ActivationInherit, public Flash
+      */
+     void onFlashWriteSuccess();
+ 
+-#ifdef HOST_BIOS_UPGRADE
+-    /* @brief write to Host flash function */
+-    void flashWriteHost();
++#if defined(HOST_BIOS_UPGRADE) || defined(HOST_CPLD_UPGRADE) ||                \
++    defined(MCU_UPGRADE)
++    /* @brief write firmware image by purpose */
++    void firmwareWrite(VersionPurpose purpose);
+ 
+-    /** @brief Function that acts on Bios upgrade service file state changes */
+-    void onStateChangesBios(sdbusplus::message_t& /*msg*/);
++    /** @brief Function that handles firmware upgrade service state changes */
++    void onFirmwareStateChanges(sdbusplus::message_t& msg,
++                                VersionPurpose purpose);
+ #endif
+ 
+     /** @brief Overloaded function that acts on service file state changes */
+diff --git a/bmc/gen-bios-tar b/bmc/gen-bios-tar
+index db86f6a4..720fcb44 100755
+--- a/bmc/gen-bios-tar
++++ b/bmc/gen-bios-tar
+@@ -20,6 +20,7 @@ Options:
+    -m, --machine <name>   Optionally specify the target machine name of this
+                           image.
+    -v, --version <name>   Specify the version of bios image file
++   -t, --type    <name>   maybe bios cpld or mcu
+    -e, --extended <name>  Specify the extended version of bios image file
+    -h, --help             Display this help text and exit.
+ EOF
+@@ -92,6 +93,7 @@ private_key_path="${PRIVATE_KEY_PATH}"
+ outfile=""
+ machine=""
+ version=""
++purpose=""
+ 
+ while [[ $# -gt 0 ]]; do
+     key="$1"
+@@ -117,6 +119,10 @@ while [[ $# -gt 0 ]]; do
+             version="$2"
+             shift 2
+             ;;
++    -t|--type)
++      purpose="$2"
++      shift 2
++      ;;
+         -e|--extended)
+             extended="$2"
+             shift 2
+@@ -138,7 +144,7 @@ while [[ $# -gt 0 ]]; do
+ done
+ 
+ if [ ! -f "${file}" ]; then
+-    echo "${file} not found, Please enter a valid Bios image file"
++    echo "${file} not found, Please enter a valid image file"
+     echo "$help"
+     exit 1
+ fi
+@@ -149,13 +155,34 @@ if [[ -z $version ]]; then
+ fi
+ 
+ if [[ -z $outfile ]]; then
+-    outfile=$(pwd)/obmc-bios.tar.gz
++    if [[ $purpose == "bios" ]]; then
++        outfile=$(pwd)/obmc-bios.tar.gz
++    elif [[ $purpose == "cpld" ]]; then
++        outfile=$(pwd)/obmc-cpld.tar.gz
++    elif [[ $purpose == "mcu" ]]; then
++        outfile=$(pwd)/obmc-mcu.tar.gz
++    fi
+ else
+     if [[ $outfile != /* ]]; then
+         outfile=$(pwd)/$outfile
+     fi
+ fi
+ 
++if [[ $purpose == "bios" ]]; then
++    purpose="xyz.openbmc_project.Software.Version.VersionPurpose.Host"
++    des_file="bios.bin"
++elif [[ $purpose == "cpld" ]]; then
++    purpose="xyz.openbmc_project.Software.Version.VersionPurpose.Cpld"
++    des_file="jtag.svf"
++elif [[ $purpose == "mcu" ]]; then
++    purpose="xyz.openbmc_project.Software.Version.VersionPurpose.Mcu"
++    des_file="image-mcu.bin"
++else
++    purpose=""
++    des_file=${file}
++    exit 1
++fi
++
+ scratch_dir=$(mktemp -d)
+ # Remove the temp directory on exit.
+ # The files in the temp directory may contain read-only files, so add
+@@ -185,12 +212,12 @@ manifest_location="MANIFEST"
+ files_to_sign="$manifest_location $public_key_file"
+ 
+ # Go to scratch_dir
+-cp "${file}" "${scratch_dir}"
++cp "${file}" "${scratch_dir}/${des_file}"
+ cd "${scratch_dir}"
+-files_to_sign+=" $(basename "${file}")"
++files_to_sign+=" $(basename "${des_file}")"
+ 
+ echo "Creating MANIFEST for the image"
+-echo -e "purpose=xyz.openbmc_project.Software.Version.VersionPurpose.Host\n\
++echo -e "purpose=${purpose}\n\
+ version=$version" > $manifest_location
+ 
+ if [[ -n "${extended}" ]]; then
+diff --git a/bmc/item_updater.cpp b/bmc/item_updater.cpp
+index 1f982f20..be260bac 100644
+--- a/bmc/item_updater.cpp
++++ b/bmc/item_updater.cpp
+@@ -70,6 +70,12 @@ void ItemUpdater::createActivation(sdbusplus::message_t& msg)
+                     if (value == VersionPurpose::BMC ||
+ #ifdef HOST_BIOS_UPGRADE
+                         value == VersionPurpose::Host ||
++#endif
++#ifdef HOST_CPLD_UPGRADE
++                        value == VersionPurpose::Cpld ||
++#endif
++#ifdef MCU_UPGRADE
++                        value == VersionPurpose::Mcu ||
+ #endif
+                         value == VersionPurpose::System)
+                     {
+@@ -952,10 +958,42 @@ bool ItemUpdater::checkImage(const std::string& filePath,
+     return valid;
+ }
+ 
+-#ifdef HOST_BIOS_UPGRADE
+-void ItemUpdater::createBIOSObject()
++#if defined(HOST_BIOS_UPGRADE) || defined(HOST_CPLD_UPGRADE) ||                \
++    defined(MCU_UPGRADE)
++void ItemUpdater::createFirmwareObject(VersionPurpose purpose)
+ {
+-    std::string path = BIOS_OBJPATH;
++    std::string path;
++    switch (purpose)
++    {
++#ifdef HOST_BIOS_UPGRADE
++        case VersionPurpose::Host:
++            path = BIOS_OBJPATH;
++            break;
++#else
++        case VersionPurpose::Host:
++#endif
++#ifdef HOST_CPLD_UPGRADE
++        case VersionPurpose::Cpld:
++            path = CPLD_OBJPATH;
++            break;
++#else
++        case VersionPurpose::Cpld:
++#endif
++#ifdef MCU_UPGRADE
++        case VersionPurpose::Mcu:
++            path = MCU_OBJPATH;
++            break;
++#else
++        case VersionPurpose::Mcu:
++#endif
++        case VersionPurpose::Other:
++        case VersionPurpose::System:
++        case VersionPurpose::BMC:
++        case VersionPurpose::PSU:
++        case VersionPurpose::Unknown:
++            return;
++    }
++
+     // Get version id from last item in the path
+     auto pos = path.rfind('/');
+     if (pos == std::string::npos)
+@@ -971,19 +1009,21 @@ void ItemUpdater::createBIOSObject()
+     auto versionId = path.substr(pos + 1);
+     auto version = "null";
+     AssociationList assocs;
+-    biosActivation = std::make_unique<Activation>(
++    firmwareActivations.emplace_back(std::make_unique<Activation>(
+         ctx, path, *this, versionId, server::Activation::Activations::Active,
+-        assocs);
++        assocs));
+     auto dummyErase = [](const std::string& /*entryId*/) {
+         // Do nothing;
+     };
+-    biosVersion = std::make_unique<VersionClass>(
+-        bus, path, version, VersionPurpose::Host, "", "",
+-        std::vector<std::string>(),
+-        std::bind(dummyErase, std::placeholders::_1), "");
+-    biosVersion->deleteObject =
++
++    auto firmwareVersion = firmwareVersions.emplace(
++        purpose,
++        std::make_unique<VersionClass>(
++            bus, path, version, purpose, "", "", std::vector<std::string>(),
++            std::bind(dummyErase, std::placeholders::_1), ""));
++    firmwareVersion.first->second->deleteObject =
+         std::make_unique<phosphor::software::manager::Delete>(
+-            bus, path, *biosVersion);
++            bus, path, *(firmwareVersion.first->second));
+ 
+     if (useUpdateDBusInterface)
+     {
+diff --git a/bmc/item_updater.hpp b/bmc/item_updater.hpp
+index fa09f258..b914b801 100644
+--- a/bmc/item_updater.hpp
++++ b/bmc/item_updater.hpp
+@@ -112,7 +112,13 @@ class ItemUpdater : public ItemUpdaterInherit
+         if (type == UpdaterType::BIOS || type == UpdaterType::ALL)
+         {
+ #ifdef HOST_BIOS_UPGRADE
+-            createBIOSObject();
++            createFirmwareObject(VersionPurpose::Host);
++#endif
++#ifdef HOST_CPLD_UPGRADE
++            createFirmwareObject(VersionPurpose::Cpld);
++#endif
++#ifdef MCU_UPGRADE
++            createFirmwareObject(VersionPurpose::Mcu);
+ #endif
+         }
+         restoreFieldModeStatus();
+@@ -377,21 +383,17 @@ class ItemUpdater : public ItemUpdaterInherit
+     /** @brief Persistent map of Update D-Bus objects and their SwIds */
+     std::map<std::string, std::unique_ptr<UpdateManager>> updateManagers;
+ 
+-#ifdef HOST_BIOS_UPGRADE
+-    /** @brief Create the BIOS object without knowing the version.
+-     *
+-     *  The object is created only to provide the DBus access so that an
+-     *  external service could set the correct BIOS version.
+-     *  On BIOS code update, the version is updated accordingly.
+-     */
+-    void createBIOSObject();
++#if defined(HOST_BIOS_UPGRADE) || defined(HOST_CPLD_UPGRADE) ||                \
++    defined(MCU_UPGRADE)
++    /** @brief Create firmware object by purpose without known version. */
++    void createFirmwareObject(VersionPurpose purpose);
+ 
+-    /** @brief Persistent Activation D-Bus object for BIOS */
+-    std::unique_ptr<Activation> biosActivation;
++    /** @brief Persistent Activation D-Bus objects for firmware */
++    std::vector<std::unique_ptr<Activation>> firmwareActivations;
+ 
+   public:
+-    /** @brief Persistent Version D-Bus object for BIOS */
+-    std::unique_ptr<VersionClass> biosVersion;
++    /** @brief Persistent Version D-Bus objects for firmware */
++    std::map<VersionPurpose, std::unique_ptr<VersionClass>> firmwareVersions;
+ #endif
+ 
+     /** @brief Get the slot number of running image */
+diff --git a/bmc/meson.build b/bmc/meson.build
+index 3e022372..8cbd23d9 100644
+--- a/bmc/meson.build
++++ b/bmc/meson.build
+@@ -52,6 +52,8 @@ conf.set('MMC_LAYOUT', get_option('bmc-layout').contains('mmc'))
+ 
+ # Configurable features
+ conf.set('HOST_BIOS_UPGRADE', get_option('host-bios-upgrade').allowed())
++conf.set('HOST_CPLD_UPGRADE', get_option('host-cpld-upgrade').allowed())
++conf.set('MCU_UPGRADE', get_option('mcu-upgrade').allowed())
+ conf.set('WANT_SIGNATURE_VERIFY', get_option('verify-signature').allowed())
+ conf.set(
+     'START_UPDATE_DBUS_INTEFACE',
+@@ -82,6 +84,14 @@ if get_option('host-bios-upgrade').allowed()
+     conf.set_quoted('BIOS_OBJPATH', get_option('bios-object-path'))
+ endif
+ 
++if get_option('host-cpld-upgrade').enabled()
++    conf.set_quoted('CPLD_OBJPATH', get_option('cpld-object-path'))
++endif
++
++if get_option('mcu-upgrade').enabled()
++    conf.set_quoted('MCU_OBJPATH', get_option('mcu-object-path'))
++endif
++
+ if get_option('bmc-static-dual-image').allowed()
+     conf.set(
+         'BMC_STATIC_DUAL_IMAGE',
+@@ -157,6 +167,14 @@ if get_option('host-bios-upgrade').allowed()
+     unit_files += 'obmc-flash-host-bios@.service.in'
+ endif
+ 
++if get_option('host-cpld-upgrade').enabled()
++    unit_files += 'obmc-update-cpld@.service.in'
++endif
++
++if get_option('mcu-upgrade').enabled()
++    unit_files += 'obmc-update-mcu@.service.in'
++endif
++
+ if get_option('bmc-static-dual-image').allowed()
+     unit_files += [
+         'static/obmc-flash-bmc-alt@.service.in',
+diff --git a/bmc/obmc-update-cpld@.service.in b/bmc/obmc-update-cpld@.service.in
+new file mode 100644
+index 00000000..20050db1
+--- /dev/null
++++ b/bmc/obmc-update-cpld@.service.in
+@@ -0,0 +1,7 @@
++[Unit]
++Description=CPLD update %I
++
++[Service]
++Type=oneshot
++RemainAfterExit=no
++ExecStart=echo Please add custom command for update cpld file /tmp/image/%i
+diff --git a/bmc/obmc-update-mcu@.service.in b/bmc/obmc-update-mcu@.service.in
+new file mode 100644
+index 00000000..57ddf042
+--- /dev/null
++++ b/bmc/obmc-update-mcu@.service.in
+@@ -0,0 +1,7 @@
++[Unit]
++Description=MCU update %I
++
++[Service]
++Type=oneshot
++RemainAfterExit=no
++ExecStart=echo Please add custom command for update mcu file /tmp/image/%i
+diff --git a/meson.options b/meson.options
+index 4011d59c..8d77b538 100644
+--- a/meson.options
++++ b/meson.options
+@@ -19,6 +19,20 @@ option(
+     description: 'Enable host bios upgrade support.',
+ )
+ 
++option(
++    'host-cpld-upgrade',
++    type: 'feature',
++    value: 'enabled',
++    description: 'Enable host cpld upgrade support.',
++)
++
++option(
++    'mcu-upgrade',
++    type: 'feature',
++    value: 'enabled',
++    description: 'Enable mcu upgrade support.',
++)
++
+ option(
+     'sync-bmc-files',
+     type: 'feature',
+@@ -190,6 +204,18 @@ option(
+     description: 'The BIOS DBus object path.',
+ )
+ 
++option(
++    'cpld-object-path', type: 'string',
++    value: '/xyz/openbmc_project/software/cpld_active',
++    description: 'The CPLD DBus object path.',
++)
++
++option(
++    'mcu-object-path', type: 'string',
++    value: '/xyz/openbmc_project/software/mcu_active',
++    description: 'The MCU DBus object path.',
++)
++
+ option(
+     'bmc-static-dual-image',
+     type: 'feature',

@@ -1,0 +1,32 @@
+{
+  "channels": [
+    {
+      "type": "ipmb",
+      "slave-path": "/dev/ipmb-2",
+      "bmc-addr": 32,
+      "remote-addr": 56,
+      "devIndex": 0
+    },
+    {
+      "type": "ipmb",
+      "slave-path": "/dev/ipmb-2",
+      "bmc-addr": 32,
+      "remote-addr": 58,
+      "devIndex": 1
+    },
+    {
+      "type": "ipmb",
+      "slave-path": "/dev/ipmb-2",
+      "bmc-addr": 32,
+      "remote-addr": 60,
+      "devIndex": 2
+    },
+    {
+      "type": "ipmb",
+      "slave-path": "/dev/ipmb-2",
+      "bmc-addr": 32,
+      "remote-addr": 62,
+      "devIndex": 3
+    }
+  ]
+}

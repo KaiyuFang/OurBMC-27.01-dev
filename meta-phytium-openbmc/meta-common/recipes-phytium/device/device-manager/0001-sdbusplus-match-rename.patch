@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fky <fky@local>
+Date: Wed, 16 Dec 2026 00:00:00 +0800
+Subject: [PATCH] sdbusplus: use sdbusplus::match
+
+sdbusplus renamed sdbusplus::bus::match::match to sdbusplus::match
+(bus/match.hpp: 'using match_t = sdbusplus::match;').
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+diff --git a/include/devicemanager.hpp b/include/devicemanager.hpp
+index 30bbb11..f3a576c 100644
+--- a/include/devicemanager.hpp
++++ b/include/devicemanager.hpp
+@@ -64,7 +64,7 @@ class DeviceManager
+ 
+     sdbusplus::bus::bus& bus;
+     std::shared_ptr<sdbusplus::asio::dbus_interface> deviceManagerIntf;
+-    std::unique_ptr<sdbusplus::bus::match::match> scanDevMatch;
++    std::unique_ptr<sdbusplus::match> scanDevMatch;
+     std::vector<std::variant<std::unique_ptr<Disk>, std::unique_ptr<PCIDevice>>>
+         devices;
+ };
+diff --git a/src/devicemanager.cpp b/src/devicemanager.cpp
+index 79ffb26..32196a2 100644
+--- a/src/devicemanager.cpp
++++ b/src/devicemanager.cpp
+@@ -32,7 +32,7 @@ DeviceManager::DeviceManager(sdbusplus::bus::bus& bus) :
+     bus(bus), deviceManagerIntf(getobjServer().add_interface(
+                   "/xyz/openbmc_project/inventory",
+                   "xyz.openbmc_project.Device.Manager")),
+-    scanDevMatch(std::move(std::make_unique<sdbusplus::bus::match::match>(
++    scanDevMatch(std::move(std::make_unique<sdbusplus::match>(
+         bus, "type='signal', member='ScanDevice'",
+         [this](sdbusplus::message::message&) { scanDevice(); })))
+ {

@@ -1,0 +1,21 @@
+{
+    "InactivityTimeout": 10000,
+    "MountPoints": {
+        "Slot_0": {
+            "EndpointId": "/nbd/0",
+            "Mode": 0,
+            "NBDDevice": "nbd0",
+            "UnixSocket": "/run/virtual-media/nbd0.sock",
+            "Timeout": 30,
+            "BlockSize": 512
+        },
+        "Slot_1": {
+            "EndpointId": "",
+            "Mode": 1,
+            "NBDDevice": "nbd1",
+            "UnixSocket": "/run/virtual-media/nbd1.sock",
+            "Timeout": 90,
+            "BlockSize": 512
+        }
+    }
+}

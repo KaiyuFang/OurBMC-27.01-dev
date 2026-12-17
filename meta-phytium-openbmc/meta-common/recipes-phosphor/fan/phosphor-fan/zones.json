@@ -1,0 +1,56 @@
+[
+    {
+        "name": "CPU_Zone",
+        "poweron_target": 153,
+        "default_ceiling": 255,
+        "default_floor": 64,
+        "increase_delay": 2,
+        "decrease_interval": 5,
+        "interfaces": [
+            {
+                "name": "xyz.openbmc_project.Control.ThermalMode",
+                "properties": [
+                    {
+                        "name": "Supported",
+                        "values": [
+                            {"value": "MANUAL"},
+                            {"value": "AUTOMATIC"}
+                        ]
+                    },
+                    {
+                        "name": "Current",
+                        "persist": true,
+                        "value": "AUTOMATIC"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "Chassis_Zone",
+        "poweron_target": 153,
+        "default_ceiling": 255,
+        "default_floor": 64,
+        "increase_delay": 2,
+        "decrease_interval": 5,
+        "interfaces": [
+            {
+                "name": "xyz.openbmc_project.Control.ThermalMode",
+                "properties": [
+                    {
+                        "name": "Supported",
+                        "values": [
+                            {"value": "MANUAL"},
+                            {"value": "AUTOMATIC"}
+                        ]
+                    },
+                    {
+                        "name": "Current",
+                        "persist": true,
+                        "value": "AUTOMATIC"
+                    }
+                ]
+            }
+        ]
+    }
+]

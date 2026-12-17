@@ -1,0 +1,80 @@
+From 2629f5bef7437feef9a487006fdf2604a07ac67f Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:54:05 +0800
+Subject: [PATCH] rebase: 0001 chassis target service + 0002 LastStateOn flag
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ chassis_state_manager.cpp | 9 +++++++--
+ chassis_state_manager.hpp | 2 ++
+ discover_system_state.cpp | 6 ++++--
+ 3 files changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/chassis_state_manager.cpp b/chassis_state_manager.cpp
+index eeeddd5..2fc9b55 100644
+--- a/chassis_state_manager.cpp
++++ b/chassis_state_manager.cpp
+@@ -63,6 +63,11 @@ void Chassis::createSystemdTargetTable()
+         {Transition::On, std::format(CHASSIS_STATE_POWERON_TGT_FMT, id)},
+         {Transition::PowerCycle,
+          std::format(CHASSIS_STATE_POWERCYCLE_TGT_FMT, id)}};
++    transitionTable = {
++        {Transition::Off, std::format("obmc-power-stop@{}.service", id)},
++        {Transition::On, std::format("obmc-power-start@{}.service", id)},
++        {Transition::PowerCycle,
++         std::format(CHASSIS_STATE_POWERCYCLE_TGT_FMT, id)}};
+ }
+ 
+ // TODO - Will be rewritten once sdbusplus client bindings are in place
+@@ -611,8 +616,8 @@ Chassis::Transition Chassis::requestedPowerTransition(Transition value)
+         }
+     }
+ 
+-    auto iter = systemdTargetTable.find(value);
+-    if (iter == systemdTargetTable.end())
++    auto iter = transitionTable.find(value);
++    if (iter == transitionTable.end())
+     {
+         error("Chassis{CHASSIS_ID}: Invalid transition request: {TRANSITION}",
+               "CHASSIS_ID", id, "TRANSITION", value);
+diff --git a/chassis_state_manager.hpp b/chassis_state_manager.hpp
+index bf03702..f87d12d 100644
+--- a/chassis_state_manager.hpp
++++ b/chassis_state_manager.hpp
+@@ -156,6 +156,8 @@ class Chassis : public ChassisInherit
+     /** @brief Transition state to systemd target mapping table. **/
+     std::map<Transition, std::string> systemdTargetTable;
+ 
++    std::map<Transition, std::string> transitionTable;
++
+     /** @brief Used to Set value of POHCounter */
+     uint32_t pohCounter(uint32_t value) override;
+ 
+diff --git a/discover_system_state.cpp b/discover_system_state.cpp
+index abe4723..c39cd7f 100644
+--- a/discover_system_state.cpp
++++ b/discover_system_state.cpp
+@@ -20,6 +20,9 @@
+ #include <string>
+ #include <thread>
+ 
++constexpr auto LAST_STATE_ON_FLAG_PATH =
++    "/var/lib/phosphor-state-manager/LastStateOn";
++
+ namespace phosphor::state::manager
+ {
+ 
+@@ -256,8 +259,7 @@ int main(int argc, char** argv)
+ 
+                 // As long as the host transition is not 'Off' power on host
+                 // state.
+-                if (hostReqState !=
+-                    convertForMessage(server::Host::Transition::Off))
++                if (std::filesystem::exists(LAST_STATE_ON_FLAG_PATH))
+                 {
+                     phosphor::state::manager::utils::setProperty(
+                         bus, hostPath, HostState::interface,
+-- 
+2.43.0
+

@@ -1,0 +1,11 @@
+{
+  "channels": [
+    {
+      "type": "ipmb",
+      "slave-path": "/dev/ipmb-2",
+      "bmc-addr": 32,
+      "remote-addr": 56,
+      "devIndex": 0
+    }
+  ]
+}

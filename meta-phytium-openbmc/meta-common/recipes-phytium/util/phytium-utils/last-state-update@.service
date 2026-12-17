@@ -1,0 +1,10 @@
+[Unit]
+Description=Last State Update
+
+[Service]
+RemainAfterExit=no
+Type=simple
+ExecStart=/usr/bin/last-state-update %i
+KillSignal=SIGTERM
+TimeoutStopSec=1
+KillMode=control-group

@@ -1,0 +1,12 @@
+[Match]
+Name=eth0
+[Network]
+DHCP=false
+LinkLocalAddressing=no
+IPv6AcceptRA=true
+[Address]
+Address=192.168.20.100/24
+[Route]
+Gateway=192.168.20.254
+[DHCP]
+ClientIdentifier=mac

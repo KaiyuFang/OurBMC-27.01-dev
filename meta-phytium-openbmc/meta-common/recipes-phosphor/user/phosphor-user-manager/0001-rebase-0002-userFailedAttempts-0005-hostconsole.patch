@@ -1,0 +1,125 @@
+From e8260005bff0d977e4aa5e13530c02c3136f4c90 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:54:39 +0800
+Subject: [PATCH] rebase: 0002 userFailedAttempts + 0005 hostconsole
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ user_mgr.cpp | 37 +++++++++++++++++++++++++++++++++++++
+ user_mgr.hpp |  7 +++++++
+ users.cpp    |  8 ++++++++
+ users.hpp    |  5 +++++
+ 4 files changed, 57 insertions(+)
+
+diff --git a/user_mgr.cpp b/user_mgr.cpp
+index c23fe11..15536a5 100644
+--- a/user_mgr.cpp
++++ b/user_mgr.cpp
+@@ -1129,6 +1129,38 @@ bool UserMgr::parseFaillockForLockout(
+     return true;
+ }
+ 
++uint16_t UserMgr::userFailedAttempts(const std::string& userName)
++{
++    // All user management lock has to be based on /etc/shadow
++    // TODO  phosphor-user-manager#10 phosphor::user::shadow::Lock lock{};
++    if (AccountPolicyIface::maxLoginAttemptBeforeLockout() == 0)
++    {
++        return 0;
++    }
++
++    std::vector<std::string> output;
++    try
++    {
++        output = getFailedAttempt(userName.c_str());
++    }
++    catch (const InternalFailure& e)
++    {
++        lg2::error("Unable to read login failure counter");
++        elog<InternalFailure>();
++    }
++
++    uint16_t failedAttempts = 0;
++    for (const auto& line : output)
++    {
++        if (line.ends_with("V"))
++        {
++            failedAttempts++;
++        }
++    }
++
++    return failedAttempts;
++}
++
+ bool UserMgr::userLockedForFailedAttempt(const std::string& userName)
+ {
+     // All user management lock has to be based on /etc/shadow
+@@ -1597,6 +1629,11 @@ UserInfoMap UserMgr::getUserInfo(std::string userName)
+                 lg2::warning("LDAP group privilege mapping does not exist");
+             }
+             userInfo.emplace("UserPrivilege", userPrivilege);
++            if (userPrivilege == "priv-admin")
++            {
++                std::vector<std::string> userGroups{"hostconsole"};
++                userInfo.emplace("UserGroups", userGroups);
++            }
+         }
+         catch (const std::bad_variant_access& e)
+         {
+diff --git a/user_mgr.hpp b/user_mgr.hpp
+index 8baa738..e22542b 100644
+--- a/user_mgr.hpp
++++ b/user_mgr.hpp
+@@ -350,6 +350,13 @@ class UserMgr : public Ifaces
+     bool parseFaillockForLockout(
+         const std::vector<std::string>& faillockOutput);
+ 
++    /** @brief get user failed attempts count
++     *
++     * @param[in] - user name
++     * @return - number of failed attempts
++     **/
++    virtual uint16_t userFailedAttempts(const std::string& userName);
++
+     /** @brief lists user locked state for failed attempt
+      *
+      *  @param[in] - user name
+diff --git a/users.cpp b/users.cpp
+index edf185e..faa13c8 100644
+--- a/users.cpp
++++ b/users.cpp
+@@ -163,6 +163,14 @@ bool Users::userEnabled(bool value)
+     return UsersIface::userEnabled(value);
+ }
+ 
++/** @brief get user failed attempts count
++ *
++ **/
++uint16_t Users::userFailedAttempts(void) const
++{
++    return manager.userFailedAttempts(userName);
++}
++
+ /** @brief lists user locked state for failed attempt
+  *
+  **/
+diff --git a/users.hpp b/users.hpp
+index 3707070..d822255 100644
+--- a/users.hpp
++++ b/users.hpp
+@@ -119,6 +119,11 @@ class Users : public Interfaces
+      */
+     bool userEnabled(bool value) override;
+ 
++    /** @brief get user failed attempts count
++     *
++     **/
++    uint16_t userFailedAttempts(void) const override;
++
+     /** @brief lists user locked state for failed attempt
+      *
+      **/
+-- 
+2.43.0
+

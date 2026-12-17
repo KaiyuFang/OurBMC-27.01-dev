@@ -1,0 +1,58 @@
+# /etc/logrotate.d/rsyslog - Ported from Debian
+
+# Keep up to four 64k files for ipmi_sel (256k total)
+/var/log/ipmi_sel
+{
+    rotate 3
+    size 64k
+    missingok
+    postrotate
+        systemctl reload rsyslog 2> /dev/null || true
+    endscript
+}
+# Keep up to four 64k files for redfish (256k total)
+/var/log/redfish
+{
+    rotate 3
+    size 64k
+    missingok
+    postrotate
+        systemctl reload rsyslog 2> /dev/null || true
+    endscript
+}
+
+# Keep up to four 3M files for host log
+/var/log/console/log
+{
+    rotate 3
+    size 3M
+    missingok
+    notifempty
+    compress
+    postrotate
+        systemctl reload rsyslog 2> /dev/null || true
+    endscript
+}
+
+# Keep up one file for audit log (200K total)
+/var/log/audit
+{
+    rotate 1
+    size 200k
+    missingok
+    postrotate
+        systemctl reload rsyslog 2> /dev/null || true
+    endscript
+}
+
+
+# Keep up one file for recording host's status log (768KB total)
+/usr/share/host_resource_status.txt
+{
+    rotate 1
+    size 768k
+    missingok
+    postrotate
+        systemctl reload rsyslog 2> /dev/null || true
+    endscript
+}

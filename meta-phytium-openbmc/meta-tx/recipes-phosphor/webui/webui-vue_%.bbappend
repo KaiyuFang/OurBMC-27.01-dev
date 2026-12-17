@@ -1,0 +1,1 @@
+EXTRA_ENV:append:tx16 = " VUE_APP_RESOURCE_MANAGEMENT=false"

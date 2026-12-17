@@ -1,0 +1,203 @@
+#!/bin/bash
+
+# The default delay time is one second.
+DELAY_TIME=1
+
+# Create an event log.
+create_event_log()
+{
+    if [ ! -d "/var/log" ]; then
+        mkdir -p /var/log
+    fi
+
+    if [ $# -lt 2 ]; then
+        return 0;
+    fi
+
+    OPENBMC_TAG="${1}.0.1.${2}"
+    PARA=""
+    shift
+    while [ $# -ne 0 ]; do
+        PARA=$PARA",$1"
+        shift
+    done
+    logger -p local7.info "${OPENBMC_TAG}${PARA}"
+}
+
+# Get the value of the dbus attribute.
+get_dbus_property()
+{
+    echo "$(busctl get-property $1 $2 $3 $4 | cut -d " " -f2)"
+}
+
+# Set the value of the dbus attribute.
+set_dbus_property()
+{
+    busctl set-property $1 $2 $3 $4 $5 $6
+}
+
+# Power status related events.
+power_good_event()
+{
+    # The register is reserved for jpeg driver to
+    # get the power status of a host machine.
+    notify_jpeg_register=0x32b3288c
+    if [ $1 -eq 0 ]; then
+        # Shutdown reset status.
+        if grep -q "aarch64" <<< $(uname -a)
+        then
+            host_power_off=0xdeadbeef
+            devmem ${notify_jpeg_register} 32 ${host_power_off}
+            # Disconnect USB Device, and reset vhub controller
+            gpioutil set USB_SWITCH 1
+            vhub_cfg=$(devmem 0x319c0000)
+            devmem 0x319c0000 32 $(($vhub_cfg & ~(0x1 << 12)))
+            devmem 0x319c0000 32 $(($vhub_cfg | (0x1 << 12)))
+            gpioutil set USB_SWITCH 0
+            echo "Reset vhub"
+
+            # Reset DC
+            if [ $(($(devmem 0x32001518) & 0x1)) != 0 ]; then
+                devmem 0x32001468 32 0x0
+                devmem 0x32001a18 32 0x0
+                devmem 0x32001518 32 0x18000111
+                # set the value of the DC0 vertical pixels to zero
+                # in order to trigger JPEG driver sending a
+                # 'NO_SIGNAL' notification to iKVM
+                vertical_pixels=$(devmem 0x32001440)
+                vertical_pixels=$((vertical_pixels & 0xffff0000))
+                devmem 0x32001440 32 $vertical_pixels
+                echo "Reset DC"
+            fi
+        fi
+    else
+        host_power_on=0
+        devmem ${notify_jpeg_register} 32 ${host_power_on}
+    fi
+
+    state=("obmc-chassis-poweroff@0.target" "obmc-host-startmin@0.target")
+
+    mapper wait /xyz/openbmc_project/state/chassis0
+    mapper wait /xyz/openbmc_project/state/host0
+    systemctl start ${state[$1]}
+
+    systemctl stop --no-block last-state-update@0.service last-state-update@1.service || true
+    systemctl kill --kill-who=all last-state-update@0.service last-state-update@1.service || true
+    systemctl start last-state-update@$1.service
+
+    return 0
+
+}
+
+# Toggle the state of identify LED Group
+toggle_identify_led()
+{
+    service="xyz.openbmc_project.LED.GroupManager"
+    path="/xyz/openbmc_project/led/groups/enclosure_identify"
+    interface="xyz.openbmc_project.Led.Group"
+    property="Asserted"
+
+    value=$(get_dbus_property $service $path $interface $property)
+    if $value; then
+        set_dbus_property $service $path $interface $property b false
+    else
+        set_dbus_property $service $path $interface $property b true
+    fi
+}
+
+# Initialization after entering the system.
+first_init()
+{
+    I2C_BUS=$1
+    RTC_SELECT=$2
+    I2C_PATH=/sys/bus/i2c/devices/i2c-${I2C_BUS}
+
+    gpioutil set $RTC_SELECT 1
+
+    # Synchronize RTC time.
+    if [ -e $I2C_PATH ]; then
+	RTC_PATH=${I2C_PATH}/${I2C_BUS}-0068
+        if [ -e $RTC_PATH ]; then
+            echo 0x68 > ${I2C_PATH}/delete_device
+        fi
+        sleep 1
+        echo ds1339 0x68 > ${I2C_PATH}/new_device
+        sleep 1
+
+        hwclock -s
+    fi
+
+    # Synchronize FRU information.
+    if ! grep -q "${I2C_BUS}_80" <<< $(busctl tree xyz.openbmc_project.FruDevice)
+    then
+        busctl call xyz.openbmc_project.FruDevice /xyz/openbmc_project/FruDevice \
+            xyz.openbmc_project.FruDeviceManager ReScanBus y $I2C_BUS
+        sleep 1
+        mapper wait /xyz/openbmc_project/FruDevice/${I2C_BUS}_80
+    fi
+    RAW_DATA=$(busctl call xyz.openbmc_project.FruDevice /xyz/openbmc_project/FruDevice \
+            xyz.openbmc_project.FruDeviceManager GetRawFru yy $I2C_BUS 80)
+    RAW_FRU=()
+    index=0
+    for i in ${RAW_DATA[*]}
+    do
+        if [ $index -ne 0 -a $index -ne 1 ]; then
+            RAW_FRU+=("$i")
+        fi
+        index=$(($index+1))
+    done
+
+    FRU_BIN=/etc/fru/${3}
+
+    : > $FRU_BIN
+    for num in "${RAW_FRU[@]}"; do
+        printf "\\$(printf '%03o' "$num")" >> $FRU_BIN
+    done
+
+    echo 0x68 > ${I2C_PATH}/delete_device
+    gpioutil set $RTC_SELECT 0
+}
+
+print_help()
+{
+    echo "Usage:"
+    echo "    phytium-util <function> [gpioname [gpiovalue]]"
+
+    echo "Command:"
+    echo "    powergood|identifyled|firstinit"
+
+    echo "For example:"
+    echo "    phytium-util powergood         <gpiovalue> [DELAY_TIME=4(defalut 4s)|delaytime]"
+    echo "    phytium-util identifyled"
+    echo "    phytium-util firstinit         <i2cbus> <gpioname> <fru_bin_name>"
+}
+
+case "$1" in
+    powergood)
+	shift
+
+        if [ $2 ]; then
+            TIME=$(cut -d '=' -f2 <<< $2)
+            RET="^[0-9]+$"
+            if [[ $TIME =~ $RET ]]; then
+                DELAY_TIME=$TIME
+            fi
+        else
+            DELAY_TIME=5
+        fi
+
+	if [ $1 ]; then
+            power_good_event $1
+	fi
+    ;;
+    identifyled)
+        toggle_identify_led
+    ;;
+    firstinit)
+        shift
+        first_init $@
+    ;;
+    *)
+        print_help
+    ;;
+esac

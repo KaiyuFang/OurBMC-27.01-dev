@@ -1,0 +1,80 @@
+From e0b768330efb277fec3b27da79fd2c7bd6be6347 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:45:09 +0800
+Subject: [PATCH] rebase: 0004 HwmonTemp SCMI
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ src/hwmon-temp/HwmonTempMain.cpp | 31 +++++++++++++++++++++++++------
+ 1 file changed, 25 insertions(+), 6 deletions(-)
+
+diff --git a/src/hwmon-temp/HwmonTempMain.cpp b/src/hwmon-temp/HwmonTempMain.cpp
+index 87f1b38..8714d17 100644
+--- a/src/hwmon-temp/HwmonTempMain.cpp
++++ b/src/hwmon-temp/HwmonTempMain.cpp
+@@ -102,6 +102,7 @@ static constexpr auto sensorTypes =
+         {"TMP468", I2CDeviceType{"tmp468", true}},
+         {"TMP75", I2CDeviceType{"tmp75", true}},
+         {"W83773G", I2CDeviceType{"w83773g", true}},
++        {"SCMI", I2CDeviceType{"scmi", true}},
+     });
+ 
+ static struct SensorParams getSensorParameters(
+@@ -222,12 +223,24 @@ static SensorConfigMap buildSensorConfigMap(
+         {
+             auto busCfg = cfg.find("Bus");
+             auto addrCfg = cfg.find("Address");
+-            if ((busCfg == cfg.end()) || (addrCfg == cfg.end()))
++
++            // Use the Type value to confirm whether it is an scmi sensor.
++            auto typeCfg = cfg.find("Type");
++            bool isScmiCfg = false;
++            if (typeCfg != cfg.end())
++            {
++                isScmiCfg =
++                    (std::get<std::string>(typeCfg->second).find("SCMI") !=
++                     std::string::npos);
++            }
++
++            if (!isScmiCfg && ((busCfg == cfg.end()) || (addrCfg == cfg.end())))
+             {
+                 continue;
+             }
+-            if ((std::get_if<uint64_t>(&busCfg->second) == nullptr) ||
+-                (std::get_if<uint64_t>(&addrCfg->second) == nullptr))
++            if (!isScmiCfg &&
++                ((std::get_if<uint64_t>(&busCfg->second) == nullptr) ||
++                 (std::get_if<uint64_t>(&addrCfg->second) == nullptr)))
+             {
+                 lg2::error("'{PATH}' Bus or Address invalid", "PATH", path.str);
+                 continue;
+@@ -244,8 +257,11 @@ static SensorConfigMap buildSensorConfigMap(
+                 }
+             }
+ 
+-            SensorConfigKey key = {std::get<uint64_t>(busCfg->second),
+-                                   std::get<uint64_t>(addrCfg->second)};
++            // The scmi sensor has no bus and addr. The default setting is 0.
++            uint64_t bus = isScmiCfg ? 0 : std::get<uint64_t>(busCfg->second);
++            uint64_t addr = isScmiCfg ? 0 : std::get<uint64_t>(addrCfg->second);
++
++            SensorConfigKey key = {bus, addr};
+             SensorConfig val = {path.str, cfgData, intf, cfg,
+                                 std::move(hwmonNames)};
+             auto [it, inserted] = configMap.emplace(key, std::move(val));
+@@ -335,7 +351,10 @@ void createSensors(
+ 
+                 uint64_t bus = 0;
+                 uint64_t addr = 0;
+-                if (!getDeviceBusAddr(deviceName, bus, addr))
++                // The scmi sensor does not have a bus or addr,use default
++                // values.
++                if (deviceName.find("scmi") == std::string::npos &&
++                    !getDeviceBusAddr(deviceName, bus, addr))
+                 {
+                     continue;
+                 }
+-- 
+2.43.0
+

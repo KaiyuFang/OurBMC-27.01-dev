@@ -1,0 +1,1 @@
+SUBSYSTEM=="tty", ATTRS{iomem_base}=="0x2800D000", ENV{SYSTEMD_WANTS}="obmc-console@ttyAMA1", TAG+="systemd"

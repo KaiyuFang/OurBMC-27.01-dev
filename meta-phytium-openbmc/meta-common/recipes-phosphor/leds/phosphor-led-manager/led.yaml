@@ -1,0 +1,22 @@
+bmc_booted:
+power_on:
+warning_fault:
+    fault:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+critical_fault:
+    fault:
+        Action: "Blink"
+        DutyOn: 50
+        Period: 1000
+        Priority: "On"
+
+enclosure_identify:
+    identify:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"

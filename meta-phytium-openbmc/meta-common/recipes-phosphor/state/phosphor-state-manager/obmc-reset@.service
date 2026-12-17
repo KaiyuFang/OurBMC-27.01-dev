@@ -1,0 +1,14 @@
+[Unit]
+Description=Start Reset for Host%i
+Wants=obmc-power-stop@%i.target
+Before=obmc-power-stop@%i.target
+Wants=obmc-power-stop-pre@%i.target
+After=obmc-power-stop-pre@%i.target
+Wants=mapper-wait@-xyz-openbmc_project-gpio-BMC_RESET_N.service
+After=mapper-wait@-xyz-openbmc_project-gpio-BMC_RESET_N.service
+Conflicts=obmc-chassis-poweron@%i.target
+
+[Service]
+RemainAfterExit=no
+ExecStart=/bin/sh -c "gpioutil set BMC_RESET_N 0 && sleep 2 && gpioutil set BMC_RESET_N 1"
+SyslogIdentifier=obmc-reset

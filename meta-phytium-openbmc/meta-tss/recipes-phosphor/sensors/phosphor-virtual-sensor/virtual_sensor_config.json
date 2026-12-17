@@ -1,0 +1,129 @@
+[
+    {
+        "Desc":
+        {
+            "Name": "total_power",
+            "SensorType": "power",
+            "MaxValue":2000,
+            "MinValue":0
+        },
+        "Threshold":
+        {
+                "CriticalHigh":600,
+                "CriticalLow":0,
+                "WarningHigh":500,
+                "WarningLow":0
+        },
+        "Associations":
+        [
+            [
+                "chassis",
+                "all_sensors",
+                "/xyz/openbmc_project/inventory/system/board/TSS_SVEA_2SD5R2D"
+            ]
+        ],
+        "Params":
+        {
+            "DbusParam":
+            [
+                {
+                    "ParamName": "PSU1",
+                    "Desc":
+                    {
+                        "Name": "PSU1_POWER_IN",
+                        "SensorType": "power"
+                    }
+                },
+                {
+                    "ParamName": "PSU2",
+                    "Desc":
+                    {
+                        "Name": "PSU2_POWER_IN",
+                        "SensorType": "power"
+                    }
+                }
+            ]
+        },
+        "Expression": "sumIgnoreNaN(PSU1, PSU2)"
+    },
+    {
+        "Desc":
+        {
+            "Name": "CPU_Temp",
+            "SensorType": "temperature",
+            "MaxValue":85,
+            "MinValue":0
+        },
+        "Params":
+        {
+            "DbusParam":
+            [
+                {
+                    "ParamName": "CPU0",
+                    "Desc":
+                    {
+                        "Name": "CPU0_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "CPU1",
+                    "Desc":
+                    {
+                        "Name": "CPU1_Temp",
+                        "SensorType": "temperature"
+                    }
+                }
+            ]
+        },
+        "Expression": "maxIgnoreNaN(CPU0, CPU1)"
+    },
+    {
+        "Desc":
+        {
+            "Name": "Board_Ambient_Temp",
+            "SensorType": "temperature",
+            "MaxValue":85,
+            "MinValue":0
+        },
+        "Params":
+        {
+            "DbusParam":
+            [
+                {
+                    "ParamName": "A0",
+                    "Desc":
+                    {
+                        "Name": "Outlet_Air0_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A1",
+                    "Desc":
+                    {
+                        "Name": "Outlet_Air1_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A2",
+                    "Desc":
+                    {
+                        "Name": "CPU0_Memory_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A3",
+                    "Desc":
+                    {
+                        "Name": "CPU1_Memory_Temp",
+                        "SensorType": "temperature"
+                    }
+                }
+            ]
+        },
+        "Expression": "maxIgnoreNaN(A0, A1, A2, A3)"
+    }
+]

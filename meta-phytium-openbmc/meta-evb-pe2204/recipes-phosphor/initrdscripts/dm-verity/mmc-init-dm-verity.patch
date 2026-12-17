@@ -1,0 +1,32 @@
+mmc-init: run dm-verity before mounting the rootfs
+
+When the rootfs is dm-verity protected (eMMC boot), run /dmverity
+to open the mapped /dev/mapper/rootfs device before the regular mount,
+and only fall back to the unverified mount if veritysetup fails.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: wangzc <wangzhicheng@phytium.com.cn>
+---
+--- a/mmc-init.sh
++++ b/mmc-init.sh
+@@ -68,6 +68,16 @@
+ mkdir -p $rodir
+-if ! mount /dev/disk/by-partlabel/"$(kgetopt root=PARTLABEL)" $rodir -t ext4 -o ro; then
+-    /bin/sh
+-fi
++rodev=/dev/disk/by-partlabel/"$(kgetopt root=PARTLABEL)"
++if [ -x /dmverity ]; then
++    /dmverity $rodir $rodev
++    if [ $? -ne 0 ]; then
++        echo "mmc-init: /dmverity failed, falling back to standard mount"
++    fi
++fi
++
++if ! mount | grep -q "${rodir}"; then
++    if ! mount $rodev $rodir -t ext4 -o ro; then
++        /bin/sh
++    fi
++fi
+
+ # Determine if a factory reset has been requested

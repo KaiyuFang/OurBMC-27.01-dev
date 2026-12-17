@@ -1,0 +1,295 @@
+From 922c34112c629d60366da12de5ff77aa354f2a6c Mon Sep 17 00:00:00 2001
+From: Tian Jingzai <tianjingzai@phytium.com.cn>
+Date: Mon, 31 Mar 2025 13:55:22 +0800
+Subject: [PATCH] jtag: Updated CPLD with jtagm that supports Phytium
+
+The current controller does not support run_state, and
+the modification will be done by software for time waiting.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: Tian Jingzai <tianjingzai@phytium.com.cn>
+Change-Id: Id81c83b9c1c8b8d3516cc11999fdc63992bb8c37
+---
+ src/jtag.c | 42 ++++++++++++++++++++++++++++++++++++------
+ src/jtag.h | 10 ++++------
+ src/main.c | 23 +++++++++++++++++++++--
+ src/svf.c  | 16 ++++++++++------
+ 4 files changed, 71 insertions(+), 20 deletions(-)
+
+diff --git a/src/jtag.c b/src/jtag.c
+index 847acb9..e80be2b 100644
+--- a/src/jtag.c
++++ b/src/jtag.c
+@@ -2,9 +2,15 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
++#include <unistd.h>
++#include <stdint.h>
++#include <time.h>
++#include <errno.h>
+
+ #include "jtag.h"
+
++uint64_t freq = 0;
++
+ extern void DBG_log(int level, const char *format, ...);
+
+ static const struct name_mapping {
+@@ -60,11 +66,11 @@ STATUS JTAG_set_clock_frequency(int handle, unsigned int frequency)
+ {
+ 	unsigned long req = JTAG_SIOCFREQ;
+
+-	printf("Set freq: %u\n", frequency);
+ 	if (ioctl(handle, req, &frequency) < 0) {
+ 		DBG_log(LEV_ERROR, "ioctl JTAG_SIOCFREQ failed");
+ 		return ST_ERR;
+ 	}
++	freq = frequency;
+ 	return ST_OK;
+ }
+
+@@ -86,7 +92,6 @@ STATUS JTAG_run_state(JTAG_Handler* state, JtagStates tap_state, unsigned int nu
+
+ 	tapstate.reset = 0;
+ 	tapstate.tck = number_of_cycles;
+-	tapstate.from = JTAG_STATE_CURRENT;
+ 	tapstate.endstate = tap_state;
+ 	if (ioctl(state->JTAG_driver_handle, JTAG_SIOCSTATE, &tapstate) < 0) {
+ 		perror("run state");
+@@ -98,11 +103,37 @@ STATUS JTAG_run_state(JTAG_Handler* state, JtagStates tap_state, unsigned int nu
+
+ STATUS JTAG_wait_cycles(JTAG_Handler* state, unsigned int number_of_cycles)
+ {
++	int ret;
++	struct timespec remaining, delay;
++	unsigned int end_state;
++	uint64_t times;
++	const uint64_t sec = 1000000000; // 1s
++
+ 	if (state == NULL)
+ 		return ST_ERR;
+
+-	if (ioctl(state->JTAG_driver_handle, JTAG_RUNTEST, number_of_cycles) < 0) {
+-		return JTAG_run_state(state, JTAG_STATE_CURRENT, number_of_cycles);
++	times = (number_of_cycles * sec + freq - 1) / freq;
++	delay.tv_sec = times / sec;
++	delay.tv_nsec = times % sec;
++
++	while (1) {
++		if (ioctl(state->JTAG_driver_handle, JTAG_GIOCSTATUS,
++							&end_state) < 0) {
++			perror("run state");
++			return ST_ERR;
++		}
++		if (end_state != TAP_IDLE)
++			continue;
++
++		ret = nanosleep(&delay, &remaining);
++		if (ret == 0)
++			return ST_OK;
++		else if (errno == EINTR)
++			delay = remaining;
++		else {
++			perror("sleep error");
++			return ST_ERR;
++		}
+ 	}
+
+ 	return ST_OK;
+@@ -121,7 +152,6 @@ STATUS JTAG_set_tap_state(JTAG_Handler* state, JtagStates tap_state)
+
+ 	tapstate.reset = 0;
+ 	tapstate.tck = 0;
+-	tapstate.from = JTAG_STATE_CURRENT;
+ 	tapstate.endstate = tap_state;
+
+ 	if (ioctl(state->JTAG_driver_handle, req, &tapstate) < 0) {
+@@ -151,7 +181,6 @@ STATUS JTAG_shift(JTAG_Handler* state, struct scan_xfer *scan_xfer, unsigned int
+ 	__u64 ptr = (__u64)tdio;
+ #endif
+ 	memset(&xfer, 0, sizeof(xfer));
+-	xfer.from = JTAG_STATE_CURRENT;
+ 	xfer.endstate = scan_xfer->end_tap_state;
+ 	xfer.length = scan_xfer->length;
+ 	xfer.type = type;
+@@ -204,6 +233,7 @@ int JTAG_ir_scan(JTAG_Handler* handler, int num_bits, const uint8_t *out_bits, u
+ 	tap_state_t state)
+ {
+ 	struct scan_xfer scan_xfer = {0};
++
+ 	if (num_bits == 0)
+ 		return -1;
+ 	if ((num_bits + 7) / 8 > TDO_DATA_SIZE) {
+diff --git a/src/jtag.h b/src/jtag.h
+index 071936b..1c96107 100644
+--- a/src/jtag.h
++++ b/src/jtag.h
+@@ -70,8 +70,8 @@ typedef struct JTAG_Handler {
+     int JTAG_driver_handle;
+ } JTAG_Handler;
+
+-#define TDI_DATA_SIZE	    256
+-#define TDO_DATA_SIZE	    256
++#define TDI_DATA_SIZE	    512
++#define TDO_DATA_SIZE	    512
+ #define JTAG_MAX_XFER_DATA_LEN 65535
+ #define MAX_DATA_SIZE 3000
+ struct scan_xfer {
+@@ -85,16 +85,14 @@ struct scan_xfer {
+ struct jtag_xfer {
+ 	__u8	type;
+ 	__u8	direction;
+-	__u8	from;
+ 	__u8	endstate;
+-	__u32	padding;
++	__u8	padding;
+ 	__u32	length;
+ 	__u64	tdio;
+ };
+
+ struct jtag_tap_state {
+ 	__u8	reset;
+-	__u8	from;
+ 	__u8	endstate;
+ 	__u8	tck;
+ };
+@@ -128,7 +126,7 @@ struct scan_field {
+ #define JTAG_SIOCFREQ	_IOW(__JTAG_IOCTL_MAGIC, 1, unsigned int)
+ #define JTAG_GIOCFREQ	_IOR(__JTAG_IOCTL_MAGIC, 2, unsigned int)
+ #define JTAG_IOCXFER	_IOWR(__JTAG_IOCTL_MAGIC, 3, struct jtag_xfer)
+-#define JTAG_GIOCSTATUS _IOWR(__JTAG_IOCTL_MAGIC, 4, enum JtagStates)
++#define JTAG_GIOCSTATUS _IOWR(__JTAG_IOCTL_MAGIC, 4, unsigned int)
+ #define JTAG_SIOCMODE	_IOW(__JTAG_IOCTL_MAGIC, 5, unsigned int)
+ #define JTAG_IOCBITBANG	_IOW(__JTAG_IOCTL_MAGIC, 6, unsigned int)
+ #define JTAG_RUNTEST    _IOW(__JTAG_IOCTL_MAGIC, 7, unsigned int)
+diff --git a/src/main.c b/src/main.c
+index fb295f9..11d4199 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -18,6 +18,7 @@
+ int loglevel = LOG_LEVEL;
+ unsigned int frequency = 0;
+ int step = 0;
++int verbose = 0;
+ unsigned long total_runtest_time = 0;
+
+ static int mode = JTAG_MODE_SPI;  /* default transfer mode */
+@@ -38,6 +39,19 @@ void DBG_log(int level, const char *format, ...)
+ 	va_end(args);
+ }
+
++void log_verbose (const char *fmt, ...)
++{
++	va_list ap;
++
++	if (!verbose)
++		return;
++
++	va_start (ap,fmt);
++	vfprintf (stdout,fmt,ap);
++	va_end (ap);
++	fflush (stdout);
++}
++
+ void showUsage(char **argv)
+ {
+ 	fprintf(stderr, "Usage: %s [option(s)]\n", argv[0]);
+@@ -50,13 +64,14 @@ void showUsage(char **argv)
+ 	fprintf(stderr, "                for PSPI mode\n");
+ 	fprintf(stderr, "  -s <filepath> load svf file\n");
+ 	fprintf(stderr, "  -g            run svf command line by line\n\n");
++	fprintf(stderr, "  -v            Show progress reports\n\n");
+ }
+
+ void process_command_line(int argc, char **argv)
+ {
+ 	int c = 0;
+ 	int v;
+-	while ((c = getopt(argc, argv, "m:f:l:s:d:g")) != -1) {
++	while ((c = getopt(argc, argv, "m:f:l:s:d:g:v")) != -1) {
+ 		switch (c) {
+ 		case 'l': {
+ 			loglevel = atoi(optarg);
+@@ -93,6 +108,10 @@ void process_command_line(int argc, char **argv)
+ 			strcpy(svf_path, optarg);
+ 			break;
+ 		}
++		case 'v' : {
++			verbose = 1;
++			break;
++		}
+ 		default:  // h, ?, and other
+ 			showUsage(argv);
+ 			exit(EXIT_SUCCESS);
+@@ -168,7 +187,7 @@ int main(int argc, char **argv)
+ 	gettimeofday(&end,NULL);
+ 	diff = 1000 * (end.tv_sec-start.tv_sec)+ (end.tv_usec-start.tv_usec) / 1000;
+ 	printf("loading time is %ld ms\n",diff);
+-	//printf("total runtest time is %ld ms\n", total_runtest_time / 1000);
++	printf("total runtest time is %ld ms\n", total_runtest_time / 1000);
+
+ err:
+ 	free(svf_path);
+diff --git a/src/svf.c b/src/svf.c
+index 222763f..9938ac8 100644
+--- a/src/svf.c
++++ b/src/svf.c
+@@ -52,6 +52,7 @@ extern unsigned int frequency;
+ extern void DBG_log(int level, const char *format, ...);
+ static JTAG_Handler* jtag_handler = NULL;
+ extern unsigned long total_runtest_time;
++extern void log_verbose (const char *fmt, ...);
+
+ /* SVF command */
+ enum svf_command {
+@@ -545,7 +546,7 @@ int handle_svf_command(JTAG_Handler* state, char *filename)
+ 	}
+
+ 	memcpy(&svf_para, &svf_para_init, sizeof(svf_para));
+-
++	log_verbose("Update progress: 0kb/%dkb (0%%)", svf_file_size/1024);
+ 	while (ERROR_OK == svf_read_command_from_file(svf_fd)) {
+ 		int c;
+ 		/* Run Command */
+@@ -565,6 +566,7 @@ int handle_svf_command(JTAG_Handler* state, char *filename)
+ 			break;
+ 		}
+ 		command_num++;
++
+ 		if (svf_file_size > 0) {
+ 			pos = ftell(svf_fd);
+ 			if (pos > svf_cur_pos)
+@@ -573,12 +575,13 @@ int handle_svf_command(JTAG_Handler* state, char *filename)
+ 			tmp = 100 * svf_cur_pos / svf_file_size;
+ 			if (tmp > progress) {
+ 				progress = tmp;
+-				printf("Progress: %d%%\r", progress);
+-				fflush(stdout);
++				log_verbose("\rUpdate progress: %dkb/%dkb (%d%%)",
++						svf_cur_pos/1024,svf_file_size/1024, progress);
+ 			}
+ 		}
+ 	}
+-
++	log_verbose("\rUpdate progress: %dkb/%dkb (100%%)\n", svf_cur_pos/1024,
++                                        svf_file_size/1024);
+ 	svf_check_tdo(false);
+ 	printf("\nDone!\n");
+ free_all:
+@@ -783,8 +786,9 @@ parse_char:
+
+ bool svf_tap_state_is_stable(tap_state_t state)
+ {
+-	return (TAP_RESET == state) || (TAP_IDLE == state)
+-			|| (TAP_DRPAUSE == state) || (TAP_IRPAUSE == state);
++	return (TAP_RESET == state) || (TAP_IDLE == state);
++			/* The current two states are not supported.
++			|| (TAP_DRPAUSE == state) || (TAP_IRPAUSE == state); */
+ }
+
+ static int svf_find_string_in_array(char *str, char **strs, int num_of_element)
+--
+2.23.0
+

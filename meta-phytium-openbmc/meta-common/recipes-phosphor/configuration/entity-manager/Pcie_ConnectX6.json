@@ -1,0 +1,14 @@
+{
+    "Exposes": [
+        {
+            "Address": "0x32",
+            "Bus": "$bus",
+            "Name": "ConnectX_6_100GE_1P_NIC",
+	    "PowerState": "on",
+            "Type": "MCTPI2CTarget"
+        }
+    ],
+    "Name": "ConnectX_6_100GE_1P_NIC",
+    "Probe": "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'ConnectX-6 100GE 1P NIC'})",
+    "Type": "NetworkInterface"
+}

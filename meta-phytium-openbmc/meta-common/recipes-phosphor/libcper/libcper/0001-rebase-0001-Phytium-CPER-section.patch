@@ -1,0 +1,253 @@
+From a7cd827202fa9bc35422452fa2a1760b4dd10a14 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:58:40 +0800
+Subject: [PATCH] rebase: 0001 Phytium CPER section
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ Cper.c                                        |  6 ++
+ include/libcper/Cper.h                        | 23 +++++
+ include/libcper/cper-parse.h                  |  2 +-
+ .../libcper/sections/cper-section-phytium.h   | 18 ++++
+ meson.build                                   |  1 +
+ sections/cper-section-phytium.c               | 88 +++++++++++++++++++
+ sections/cper-section.c                       |  3 +
+ 7 files changed, 140 insertions(+), 1 deletion(-)
+ create mode 100644 include/libcper/sections/cper-section-phytium.h
+ create mode 100644 sections/cper-section-phytium.c
+
+diff --git a/Cper.c b/Cper.c
+index adc9ffe..f902cd9 100644
+--- a/Cper.c
++++ b/Cper.c
+@@ -293,3 +293,9 @@ EFI_GUID gEfiAmpereErrorSectionGuid = {
+ 	0x4c2b,
+ 	{ 0x86, 0xb6, 0xa9, 0x53, 0x94, 0xb7, 0xef, 0x33 },
+ };
++
++EFI_GUID gEfiPhytiumErrorSectionGuid = { 0x253c8e21,
++					 0xb0b5,
++					 0x4b1a,
++					 { 0x8c, 0x45, 0x5a, 0x0f, 0x5c, 0x06,
++					   0x69, 0x8d } };
+diff --git a/include/libcper/Cper.h b/include/libcper/Cper.h
+index efb018c..a7d3eda 100644
+--- a/include/libcper/Cper.h
++++ b/include/libcper/Cper.h
+@@ -1437,6 +1437,29 @@ typedef struct {
+ 
+ extern EFI_GUID gEfiAmpereErrorSectionGuid;
+ 
++///
++/// Phytium Error Record Section
++///
++#define PHYTIUM_ERROR_RECORD_TYPE_VALUES                                       \
++	(const char *[]){ "Processor", "L3C",  "LSD", "SMMU", "GIC",           \
++			  "DDR",       "PCIE", "C2C", "NOC",  "ISS" }
++#define PHYTIUM_ERROR_RECORD_TYPE_COUNT                                        \
++	(sizeof(PHYTIUM_ERROR_RECORD_TYPE_VALUES) / sizeof(const char *))
++
++typedef struct {
++	UINT8 Type;
++	UINT8 Subtype;
++	UINT16 ID;
++	UINT32 ErrorStatus;
++	UINT64 PhysicalAddress;
++	UINT64 Misc0;
++	UINT64 Misc1;
++	UINT64 Misc2;
++	UINT64 Misc3;
++} EFI_PHYTIUM_ERROR_RECORD;
++
++extern EFI_GUID gEfiPhytiumErrorSectionGuid;
++
+ ///
+ /// Arm Error Record Section
+ ///
+diff --git a/include/libcper/cper-parse.h b/include/libcper/cper-parse.h
+index 06949a4..4bf5ebb 100644
+--- a/include/libcper/cper-parse.h
++++ b/include/libcper/cper-parse.h
+@@ -5,7 +5,7 @@
+ extern "C" {
+ #endif
+ 
+-#include <json.h>
++#include <json-c/json.h>
+ #include <stdio.h>
+ 
+ #define CPER_HEADER_VALID_BITFIELD_NAMES                                       \
+diff --git a/include/libcper/sections/cper-section-phytium.h b/include/libcper/sections/cper-section-phytium.h
+new file mode 100644
+index 0000000..f4052fe
+--- /dev/null
++++ b/include/libcper/sections/cper-section-phytium.h
+@@ -0,0 +1,19 @@
++#ifndef CPER_SECTION_PHYTIUM_H
++#define CPER_SECTION_PHYTIUM_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#include <json.h>
++#include <libcper/Cper.h>
++
++json_object *cper_section_phytium_to_ir(const UINT8 *section, UINT32 size,
++					char **desc_string);
++void ir_section_phytium_to_cper(json_object *section, FILE *out);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/meson.build b/meson.build
+index 097222f..be4b444 100644
+--- a/meson.build
++++ b/meson.build
+@@ -34,6 +34,7 @@ project_description = 'libcper library'
+ 
+ libcper_parse_sources = files(
+     'sections/cper-section-ampere.c',
++    'sections/cper-section-phytium.c',
+     'sections/cper-section-arm-ras.c',
+     'sections/cper-section-arm.c',
+     'sections/cper-section-ccix-per.c',
+diff --git a/sections/cper-section-phytium.c b/sections/cper-section-phytium.c
+new file mode 100644
+index 0000000..84f2710
+--- /dev/null
++++ b/sections/cper-section-phytium.c
+@@ -0,0 +1,109 @@
++#include <stdio.h>
++#include <json.h>
++#include <libcper/Cper.h>
++#include <libcper/cper-utils.h>
++#include <libcper/sections/cper-section-phytium.h>
++#include <libcper/log.h>
++#include <string.h>
++
++//Converts a single phytium error CPER section into JSON IR.
++json_object *cper_section_phytium_to_ir(const UINT8 *section, UINT32 size,
++					char **desc_string)
++{
++	int outstr_len = 0;
++	*desc_string = NULL;
++	if (size < sizeof(EFI_PHYTIUM_ERROR_RECORD)) {
++		cper_print_log("Error: Phytium section too small\n");
++		return NULL;
++	}
++
++	*desc_string = calloc(1, SECTION_DESC_STRING_SIZE);
++	if (*desc_string == NULL) {
++		cper_print_log(
++			"Error: Failed to allocate Phytium desc string\n");
++		return NULL;
++	}
++	outstr_len = snprintf(*desc_string, SECTION_DESC_STRING_SIZE,
++			      "A Phytium Error occurred");
++	if (outstr_len < 0) {
++		cper_print_log(
++			"Error: Could not write to Phytium description string\n");
++	} else if (outstr_len > SECTION_DESC_STRING_SIZE) {
++		cper_print_log("Error: Phytium description string truncated\n");
++	}
++
++	EFI_PHYTIUM_ERROR_RECORD *phytium_error =
++		(EFI_PHYTIUM_ERROR_RECORD *)section;
++	json_object *section_ir = json_object_new_object();
++
++	//Phytium Error Record.
++	//Type
++	int phytium_error_record_type_keys[PHYTIUM_ERROR_RECORD_TYPE_COUNT];
++	for (size_t i = 0; i < PHYTIUM_ERROR_RECORD_TYPE_COUNT; i++) {
++		phytium_error_record_type_keys[i] = (int)i;
++	}
++	json_object *type = integer_to_readable_pair(
++		phytium_error->Type, PHYTIUM_ERROR_RECORD_TYPE_COUNT,
++		phytium_error_record_type_keys,
++		PHYTIUM_ERROR_RECORD_TYPE_VALUES, "Unknown (Reserved)");
++
++	json_object_object_add(section_ir, "Type", type);
++
++	json_object_object_add(section_ir, "Subtype",
++			       json_object_new_uint64(phytium_error->Subtype));
++	json_object_object_add(section_ir, "ID",
++			       json_object_new_uint64(phytium_error->ID));
++	json_object_object_add(
++		section_ir, "ErrorStatus",
++		json_object_new_uint64(phytium_error->ErrorStatus));
++	json_object_object_add(
++		section_ir, "PhysicalAddress",
++		json_object_new_uint64(phytium_error->PhysicalAddress));
++	json_object_object_add(section_ir, "Misc0",
++			       json_object_new_uint64(phytium_error->Misc0));
++	json_object_object_add(section_ir, "Misc1",
++			       json_object_new_uint64(phytium_error->Misc1));
++	json_object_object_add(section_ir, "Misc2",
++			       json_object_new_uint64(phytium_error->Misc2));
++	json_object_object_add(section_ir, "Misc3",
++			       json_object_new_uint64(phytium_error->Misc3));
++
++	return section_ir;
++}
++
++//Converts a single given Phytium CPER-JSON section into CPER binary,
++//outputting to the given stream.
++void ir_section_phytium_to_cper(json_object *section, FILE *out)
++{
++	EFI_PHYTIUM_ERROR_RECORD *section_cper =
++		(EFI_PHYTIUM_ERROR_RECORD *)calloc(
++			1, sizeof(EFI_PHYTIUM_ERROR_RECORD));
++
++	//Phytium Error Record.
++	//Type object.
++	section_cper->Type = readable_pair_to_integer(
++		json_object_object_get(section, "Type"));
++
++	section_cper->Subtype = (UINT8)json_object_get_uint64(
++		json_object_object_get(section, "Subtype"));
++	section_cper->ID = (UINT16)json_object_get_uint64(
++		json_object_object_get(section, "ID"));
++	section_cper->ErrorStatus = (UINT32)json_object_get_uint64(
++		json_object_object_get(section, "ErrorStatus"));
++	section_cper->PhysicalAddress = json_object_get_uint64(
++		json_object_object_get(section, "PhysicalAddress"));
++	section_cper->Misc0 = json_object_get_uint64(
++		json_object_object_get(section, "Misc0"));
++	section_cper->Misc1 = json_object_get_uint64(
++		json_object_object_get(section, "Misc1"));
++	section_cper->Misc2 = json_object_get_uint64(
++		json_object_object_get(section, "Misc2"));
++	section_cper->Misc3 = json_object_get_uint64(
++		json_object_object_get(section, "Misc3"));
++
++	//Write header out to stream.
++	fwrite(section_cper, sizeof(EFI_PHYTIUM_ERROR_RECORD), 1, out);
++	fflush(out);
++
++	free(section_cper);
++}
+diff --git a/sections/cper-section.c b/sections/cper-section.c
+index 075a0c0..a7dfbac 100644
+--- a/sections/cper-section.c
++++ b/sections/cper-section.c
+@@ -27,6 +27,7 @@
+ #include <libcper/sections/cper-section-nvidia.h>
+ #include <libcper/sections/cper-section-nvidia-events.h>
+ #include <libcper/sections/cper-section-ampere.h>
++#include <libcper/sections/cper-section-phytium.h>
+ 
+ //Definitions of all sections available to the CPER parser.
+ CPER_SECTION_DEFINITION section_definitions[] = {
+@@ -88,6 +89,8 @@ CPER_SECTION_DEFINITION section_definitions[] = {
+ 	  cper_section_nvidia_events_to_ir, ir_section_nvidia_events_to_cper },
+ 	{ &gEfiAmpereErrorSectionGuid, "Ampere", "Ampere",
+ 	  cper_section_ampere_to_ir, ir_section_ampere_to_cper },
++	{ &gEfiPhytiumErrorSectionGuid, "Phytium", "Phytium",
++	  cper_section_phytium_to_ir, ir_section_phytium_to_cper },
+ };
+ const size_t section_definitions_len =
+ 	sizeof(section_definitions) / sizeof(CPER_SECTION_DEFINITION);

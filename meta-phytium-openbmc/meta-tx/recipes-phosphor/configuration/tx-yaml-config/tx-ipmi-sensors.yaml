@@ -1,0 +1,40 @@
+0xC0: &CPER_DEFAULTS
+  entityInstance: 1
+  interfaces:
+    xyz.openbmc_project.Inventory.RAS:
+      Severity:
+        Offsets:
+          0x0:
+            assert: xyz.openbmc_project.Inventory.RAS.Level.Corrected
+            type: string
+          0x1:
+            assert: xyz.openbmc_project.Inventory.RAS.Level.Recoverable
+            type: string
+          0x6:
+            assert: xyz.openbmc_project.Inventory.RAS.Level.Fatal
+            type: string
+          0x8:
+            assert: xyz.openbmc_project.Inventory.RAS.Level.Informational
+            type: string
+          0x7:
+            assert: xyz.openbmc_project.Inventory.RAS.Level.OK
+            type: string
+  mutability: Mutability::Write|Mutability::Read
+  path: /xyz/openbmc_project/ras/processorSeverity/CPER_Processor
+  readingType: assertion
+  sensorNamePattern: nameLeaf
+  sensorReadingType: 0x7
+  sensorType: 0x7 #Processor Type
+  entityID: 0x3 #processor
+  serviceInterface: org.freedesktop.DBus.Properties
+0xC1:
+  <<: *CPER_DEFAULTS
+  path: /xyz/openbmc_project/ras/memorySeverity/CPER_Memory
+  sensorType: 0x0c #Memory Type
+  entityID: 0x8 #memory module
+
+0xC2:
+  <<: *CPER_DEFAULTS
+  path: /xyz/openbmc_project/ras/pcieSeverity/CPER_PCIe
+  sensorType: 0x0 #reserved
+  entityID: 0x31 #PCI Express Bus

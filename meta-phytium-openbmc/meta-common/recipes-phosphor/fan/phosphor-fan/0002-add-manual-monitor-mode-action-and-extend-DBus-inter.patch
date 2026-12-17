@@ -1,0 +1,596 @@
+From 3f5421d1657577e37c7e918645c197fd718dc032 Mon Sep 17 00:00:00 2001
+From: tangyi <tangyi2628@phytium.com.cn>
+Date: Mon, 23 Mar 2026 11:00:15 +0800
+Subject: [PATCH] add manual monitor mode action and extend DBus interface
+
+1. Introduce manual_monitor_mode action to enable/disable manual fan control based on D-Bus property state matching
+2. Extend DBusZone to support Target and Enabled property persistence
+3. Refactor persistence logic into generic saveValue()/restoreValue() template functions
+4. Update Zone::setTarget() to accept manual parameter and check zone's manual flag
+5. Add _manual member to track manual control state in Zone class
+6. Compile new action source in build configuration
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: Tian Jingzai <tianjingzai@phytium.com.cn>
+Signed-off-by: tangyi <tangyi2628@phytium.com.cn>
+---
+ control/json/actions/manual_monitor_mode.cpp | 92 +++++++++++++++++++
+ control/json/actions/manual_monitor_mode.hpp | 96 ++++++++++++++++++++
+ control/json/dbus_zone.cpp                   | 87 ++++++++++--------
+ control/json/dbus_zone.hpp                   | 89 ++++++++++++++++--
+ control/json/zone.cpp                        | 15 ++-
+ control/json/zone.hpp                        | 13 ++-
+ control/meson.build                          |  1 +
+ 7 files changed, 342 insertions(+), 51 deletions(-)
+ create mode 100644 control/json/actions/manual_monitor_mode.cpp
+ create mode 100644 control/json/actions/manual_monitor_mode.hpp
+
+diff --git a/control/json/actions/manual_monitor_mode.cpp b/control/json/actions/manual_monitor_mode.cpp
+new file mode 100644
+index 00000000..a220e150
+--- /dev/null
++++ b/control/json/actions/manual_monitor_mode.cpp
+@@ -0,0 +1,92 @@
++/**
++ * Copyright (c) 2025, Phytium Technology Co., Ltd.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include "config.h"
++
++#include "manual_monitor_mode.hpp"
++
++#include "../manager.hpp"
++#include "../zone.hpp"
++#include "action.hpp"
++#include "group.hpp"
++
++#include <cereal/archives/json.hpp>
++#include <cereal/cereal.hpp>
++#include <nlohmann/json.hpp>
++#include <phosphor-logging/log.hpp>
++
++#include <algorithm>
++#include <format>
++#include <variant>
++
++namespace phosphor::fan::control::json
++{
++
++using json = nlohmann::json;
++using namespace phosphor::logging;
++
++ManualMonitorMode::ManualMonitorMode(const json& jsonObj,
++                                     const std::vector<Group>& groups) :
++    ActionBase(jsonObj, groups)
++{
++    setManual(jsonObj);
++    setState(jsonObj);
++}
++
++void ManualMonitorMode::run(Zone& zone)
++{
++    for (const auto& group : _groups)
++    {
++        for (const auto& member : group.getMembers())
++        {
++            try
++            {
++                if (Manager::getObjValueVariant(member, group.getInterface(),
++                                                group.getProperty()) == _state)
++                {
++                    auto& dbusZone = zone.getDbusZone();
++                    dbusZone->enabled(_manual);
++                    dbusZone->target(dbusZone->ThermalModeIntf::target());
++                }
++            }
++            catch (const std::out_of_range& oore)
++            {
++                // Default to property not equal when not found
++            }
++        }
++    }
++}
++
++void ManualMonitorMode::setManual(const json& jsonObj)
++{
++    if (!jsonObj.contains("manual"))
++    {
++        throw ActionParseError{ActionBase::getName(),
++                               "Missing required manual value"};
++    }
++    _manual = jsonObj["manual"].get<bool>();
++}
++
++void ManualMonitorMode::setState(const json& jsonObj)
++{
++    if (!jsonObj.contains("state"))
++    {
++        throw ActionParseError{ActionBase::getName(),
++                               "Missing required state value"};
++    }
++    _state = getJsonValue(jsonObj["state"]);
++}
++
++} // namespace phosphor::fan::control::json
+diff --git a/control/json/actions/manual_monitor_mode.hpp b/control/json/actions/manual_monitor_mode.hpp
+new file mode 100644
+index 00000000..432bdd43
+--- /dev/null
++++ b/control/json/actions/manual_monitor_mode.hpp
+@@ -0,0 +1,96 @@
++/**
++ * Copyright (c) 2025, Phytium Technology Co., Ltd.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++
++#include "../zone.hpp"
++#include "action.hpp"
++#include "group.hpp"
++
++#include <nlohmann/json.hpp>
++
++#include <optional>
++
++namespace phosphor::fan::control::json
++{
++
++using json = nlohmann::json;
++
++/**
++ * @class ManualMonitorMode - Action to monitor the target
++ */
++class ManualMonitorMode :
++    public ActionBase,
++    public ActionRegister<ManualMonitorMode>
++{
++  public:
++    /* Name of this action */
++    static constexpr auto name = "manual_monitor_mode";
++
++    ManualMonitorMode() = delete;
++    ManualMonitorMode(const ManualMonitorMode&) = delete;
++    ManualMonitorMode(ManualMonitorMode&&) = delete;
++    ManualMonitorMode& operator=(const ManualMonitorMode&) = delete;
++    ManualMonitorMode& operator=(ManualMonitorMode&&) = delete;
++    ~ManualMonitorMode() = default;
++
++    /**
++     * @brief Determine/Set the net target decrease
++     *
++     * @param[in] jsonObj - JSON configuration of this action
++     * @param[in] groups - Groups of dbus objects the action uses
++     */
++    ManualMonitorMode(const json& jsonObj, const std::vector<Group>& groups);
++
++    /**
++     * @brief Run the action
++     *
++     * By setting the fan through the Target property, this mode will set all
++     * fans in the same zone.
++     *
++     * The state value can be specified in the JSON, or as a Manager parameter
++     * that another action will have set.
++     *
++     * @param[in] zone - Zone to run the action on
++     */
++    void run(Zone& zone) override;
++
++  private:
++    /* Manual control for this action */
++    bool _manual;
++
++    /* Manual mode property for this action */
++    PropertyVariantType _state;
++
++    /**
++     * @brief Set the manual
++     *
++     * @param[in] jsonObj - JSON object for the action
++     *
++     * Sets the decrease delta to use when running the action
++     */
++    void setManual(const json& jsonObj);
++
++    /**
++     * @brief Parse and set the state
++     *
++     * @param[in] jsonObj - JSON object for the action
++     *
++     * Sets the state for each member to equal to set the target
++     */
++    void setState(const json& jsonObj);
++};
++
++} // namespace phosphor::fan::control::json
+diff --git a/control/json/dbus_zone.cpp b/control/json/dbus_zone.cpp
+index c1cf8914..71e192fb 100644
+--- a/control/json/dbus_zone.cpp
++++ b/control/json/dbus_zone.cpp
+@@ -13,7 +13,6 @@
+  * See the License for the specific language governing permissions and
+  * limitations under the License.
+  */
+-#include "config.h"
+ 
+ #include "dbus_zone.hpp"
+ 
+@@ -32,9 +31,7 @@
+ namespace phosphor::fan::control::json
+ {
+ 
+-namespace fs = std::filesystem;
+-
+-DBusZone::DBusZone(const Zone& zone) :
++DBusZone::DBusZone(Zone& zone) :
+     ThermalModeIntf(util::SDBusPlus::getBus(),
+                     (fs::path{CONTROL_OBJPATH} /= zone.getName()).c_str(),
+                     ThermalModeIntf::action::defer_emit),
+@@ -58,54 +55,72 @@ std::string DBusZone::current(std::string value)
+         current = ThermalModeIntf::current(value);
+         if (_zone.isPersisted(thermalModeIntf, currentProp))
+         {
+-            saveCurrentMode();
++            saveValue(fs::path(_zone.getName()) / "CurrentMode", current);
+         }
+     }
+ 
+     return current;
+ }
+ 
+-void DBusZone::restoreCurrentMode()
++uint64_t DBusZone::target(uint64_t value)
+ {
+-    auto current = ThermalModeIntf::current();
+-    fs::path path{CONTROL_PERSIST_ROOT_PATH};
+-    // Append this object's name and property description
+-    path /= _zone.getName();
+-    path /= "CurrentMode";
+-    fs::create_directories(path.parent_path());
++    auto target = _zone.getTarget();
+ 
+-    try
++    if (value != target)
+     {
+-        if (fs::exists(path))
+-        {
+-            std::ifstream ifs(path.c_str(), std::ios::in | std::ios::binary);
+-            cereal::JSONInputArchive iArch(ifs);
+-            iArch(current);
+-        }
++        _zone.setTarget(value, true);
++        target = ThermalModeIntf::target(value);
++        saveValue(fs::path(_zone.getName()) / "Target", target);
+     }
+-    catch (const std::exception& e)
++
++    return target;
++}
++
++bool DBusZone::enabled(bool value)
++{
++    auto enabled = ThermalModeIntf::enabled();
++
++    if (value != enabled)
+     {
+-        // Include possible exception when removing file, otherwise ec = 0
+-        std::error_code ec;
+-        fs::remove(path, ec);
+-        lg2::error("Unable to restore persisted `Current` thermal mode "
+-                   "property ({ERROR}, ec: {ERROR_CODE})",
+-                   "ERROR", e, "ERROR_CODE", ec.value());
+-        current = ThermalModeIntf::current();
++        _zone.setManual(value);
++        enabled = ThermalModeIntf::enabled(value);
++        saveValue(fs::path(_zone.getName()) / "Enabled", enabled);
+     }
+ 
+-    this->current(current);
++    return enabled;
+ }
+ 
+-void DBusZone::saveCurrentMode()
++void DBusZone::restoreCurrentValue()
+ {
+-    fs::path path{CONTROL_PERSIST_ROOT_PATH};
+-    // Append this object's name and property description
+-    path /= _zone.getName();
+-    path /= "CurrentMode";
+-    std::ofstream ofs(path.c_str(), std::ios::binary);
+-    cereal::JSONOutputArchive oArch(ofs);
+-    oArch(ThermalModeIntf::current());
++    auto current = ThermalModeIntf::current();
++
++    restoreValue(
++        fs::path(_zone.getName()) / "CurrentMode", current,
++        std::bind_front(
++            static_cast<decltype(current) (ThermalModeIntf::*)(void) const>(
++                &ThermalModeIntf::current),
++            this));
++    this->current(current);
++
++    auto target = ThermalModeIntf::target();
++
++    restoreValue(
++        fs::path(_zone.getName()) / "Target", target,
++        std::bind_front(
++            static_cast<decltype(target) (ThermalModeIntf::*)(void) const>(
++                &ThermalModeIntf::target),
++            this));
++    this->target(target);
++
++    auto enabled = ThermalModeIntf::enabled();
++
++    restoreValue(
++        fs::path(_zone.getName()) / "Enabled", enabled,
++        std::bind_front(
++            static_cast<decltype(enabled) (ThermalModeIntf::*)(void) const>(
++                &ThermalModeIntf::enabled),
++            this));
++    this->enabled(enabled);
+ }
+ 
+ } // namespace phosphor::fan::control::json
+diff --git a/control/json/dbus_zone.hpp b/control/json/dbus_zone.hpp
+index d2b82dc2..f562e5a6 100644
+--- a/control/json/dbus_zone.hpp
++++ b/control/json/dbus_zone.hpp
+@@ -15,8 +15,19 @@
+  */
+ #pragma once
+ 
++#include "config.h"
++
+ #include "xyz/openbmc_project/Control/ThermalMode/server.hpp"
+ 
++#include <cereal/archives/json.hpp>
++#include <cereal/cereal.hpp>
++#include <phosphor-logging/log.hpp>
++
++#include <filesystem>
++#include <format>
++#include <fstream>
++#include <functional>
++
+ /* Extend the Control::ThermalMode interface */
+ using ThermalModeIntf = sdbusplus::server::object_t<
+     sdbusplus::xyz::openbmc_project::Control::server::ThermalMode>;
+@@ -24,6 +35,9 @@ using ThermalModeIntf = sdbusplus::server::object_t<
+ namespace phosphor::fan::control::json
+ {
+ 
++using namespace phosphor::logging;
++namespace fs = std::filesystem;
++
+ class Zone;
+ 
+ class DBusZone : public ThermalModeIntf
+@@ -33,6 +47,8 @@ class DBusZone : public ThermalModeIntf
+         "xyz.openbmc_project.Control.ThermalMode";
+     static constexpr auto supportedProp = "Supported";
+     static constexpr auto currentProp = "Current";
++    static constexpr auto targetProp = "Target";
++    static constexpr auto enabledProp = "Enabled";
+ 
+     DBusZone() = delete;
+     DBusZone(const DBusZone&) = delete;
+@@ -47,7 +63,7 @@ class DBusZone : public ThermalModeIntf
+      *
+      * @param[in] zone - Zone object
+      */
+-    explicit DBusZone(const Zone& zone);
++    explicit DBusZone(Zone& zone);
+ 
+     /**
+      * @brief Overridden thermalmode interface's set 'Current' property function
+@@ -59,19 +75,74 @@ class DBusZone : public ThermalModeIntf
+     std::string current(std::string value) override;
+ 
+     /**
+-     * @brief Restore persisted thermalmode `Current` mode property value,
+-     * setting the mode to "Default" otherwise
++     * @brief Restore persisted thermalmode `Current` dbus property value,
++     * setting the dbus to "Default" otherwise
+      */
+-    void restoreCurrentMode();
++    void restoreCurrentValue();
+ 
+-  private:
+-    /* Zone object associated with this thermal control dbus object */
+-    const Zone& _zone;
++    /**
++     * @brief Overridden thermalmode interface's set 'Target' property function
++     *
++     * @param[in] value - Value to set 'Target' to
++     *
++     * @return - The updated value of the 'Target' property
++     */
++    uint64_t target(uint64_t value) override;
+ 
+     /**
+-     * @brief Save the thermalmode `Current` mode property to persisted storage
++     * @brief Overridden thermalmode interface's set 'Enabled' property function
++     *
++     * @param[in] value - Value to set 'Enabled' to
++     *
++     * @return - The updated value of the 'Enabled' property
+      */
+-    void saveCurrentMode();
++    bool enabled(bool value) override;
++
++  private:
++    /* Zone object associated with this thermal control dbus object */
++    Zone& _zone;
++
++    template <typename T>
++    void saveValue(const fs::path& property, T&& value)
++    {
++        fs::path path{CONTROL_PERSIST_ROOT_PATH};
++        // Append this object's name and property description
++        path /= property;
++        std::ofstream ofs(path.c_str(), std::ios::binary);
++        cereal::JSONOutputArchive oArch(ofs);
++        oArch(value);
++    }
++
++    template <typename T, typename F>
++    void restoreValue(const fs::path& property, T& value, F&& func)
++    {
++        fs::path path{CONTROL_PERSIST_ROOT_PATH};
++        // Append this object's name and property description
++        path /= property;
++        fs::create_directories(path.parent_path());
++
++        try
++        {
++            if (fs::exists(path))
++            {
++                std::ifstream ifs(path.c_str(),
++                                  std::ios::in | std::ios::binary);
++                cereal::JSONInputArchive iArch(ifs);
++                iArch(value);
++            }
++        }
++        catch (const std::exception& e)
++        {
++            // Include possible exception when removing file, otherwise ec = 0
++            std::error_code ec;
++            fs::remove(path, ec);
++            log<level::ERR>(std::format("Unable to restore persisted "
++                                        "property ({}, ec: {})",
++                                        e.what(), ec.value())
++                                .c_str());
++            value = std::invoke(func);
++        }
++    }
+ };
+ 
+ } // namespace phosphor::fan::control::json
+diff --git a/control/json/zone.cpp b/control/json/zone.cpp
+index fcd67a6c..e54af4f5 100644
+--- a/control/json/zone.cpp
++++ b/control/json/zone.cpp
+@@ -53,7 +53,7 @@ Zone::Zone(const json& jsonObj, const sdeventplus::Event& event, Manager* mgr) :
+     _incDelay(0), _decInterval(0), _floor(0), _target(0), _incDelta(0),
+     _decDelta(0), _requestTargetBase(0), _isActive(true),
+     _incTimer(event, std::bind(&Zone::incTimerExpired, this)),
+-    _decTimer(event, std::bind(&Zone::decTimerExpired, this))
++    _decTimer(event, std::bind(&Zone::decTimerExpired, this)), _manual(false)
+ {
+     // Increase delay is optional, defaults to 0
+     if (jsonObj.contains("increase_delay"))
+@@ -121,8 +121,8 @@ void Zone::enable()
+     }
+ 
+     // TODO - Restore any persisted properties in init function
+-    // Restore thermal control current mode state, if exists
+-    _dbusZone->restoreCurrentMode();
++    // Restore current dbus property state, if exists
++    _dbusZone->restoreCurrentValue();
+ 
+     // Emit object added for this zone's associated dbus object
+     _dbusZone->emit_object_added();
+@@ -180,9 +180,9 @@ void Zone::removeFanBySensorPath(const std::string& sensorPath)
+     }
+ }
+ 
+-void Zone::setTarget(uint64_t target)
++void Zone::setTarget(uint64_t target, bool manual)
+ {
+-    if (_isActive)
++    if (_isActive && (_manual == manual))
+     {
+         if (_target != target)
+         {
+@@ -469,6 +469,11 @@ bool Zone::isPersisted(const std::string& intf, const std::string& prop) const
+                        [&prop](const auto& p) { return prop == p; });
+ }
+ 
++void Zone::setManual(bool value)
++{
++    _manual = value;
++}
++
+ void Zone::setPowerOnTarget(const json& jsonObj)
+ {
+     if (!jsonObj.contains("poweron_target"))
+diff --git a/control/json/zone.hpp b/control/json/zone.hpp
+index 3d599e42..6b1f6ece 100644
+--- a/control/json/zone.hpp
++++ b/control/json/zone.hpp
+@@ -237,7 +237,7 @@ class Zone : public ConfigBase
+      *
+      * @param[in] target - Target for fans
+      */
+-    void setTarget(uint64_t target);
++    void setTarget(uint64_t target, bool manual = false);
+ 
+     /**
+      * Add a target lock for the specified fan.
+@@ -387,6 +387,8 @@ class Zone : public ConfigBase
+      */
+     bool isPersisted(const std::string& intf, const std::string& prop) const;
+ 
++    void setManual(bool value);
++
+     /**
+      * @brief A handler function to set/update a property on a zone
+      * @details Sets or updates a zone's dbus property to the given value using
+@@ -447,6 +449,11 @@ class Zone : public ConfigBase
+      */
+     json dump() const;
+ 
++    const std::unique_ptr<DBusZone>& getDbusZone() const
++    {
++        return _dbusZone;
++    }
++
+   private:
+     /* The zone's associated dbus object */
+     std::unique_ptr<DBusZone> _dbusZone;
+@@ -511,6 +518,10 @@ class Zone : public ConfigBase
+     /* Map of floor holds by a string identifier */
+     std::unordered_map<std::string, uint64_t> _floorHolds;
+ 
++    /* The manual control mode flag */
++    bool _manual;
++    ;
++
+     /* Interface to property mapping of their associated set property handler
+      * function */
+     static const std::map<
+diff --git a/control/meson.build b/control/meson.build
+index e098922f..ff0a285a 100644
+--- a/control/meson.build
++++ b/control/meson.build
+@@ -28,6 +28,7 @@ if conf.has('CONTROL_USE_JSON')
+         'json/actions/default_floor.cpp',
+         'json/actions/get_managed_objects.cpp',
+         'json/actions/mapped_floor.cpp',
++        'json/actions/manual_monitor_mode.cpp',
+         'json/actions/missing_owner_target.cpp',
+         'json/actions/net_target_decrease.cpp',
+         'json/actions/net_target_increase.cpp',

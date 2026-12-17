@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fky <fky@local>
+Date: Wed, 16 Dec 2026 00:00:00 +0800
+Subject: [PATCH] install base64.h again
+
+libcper dropped 'base64.h' from install_headers() but base64_decode is still
+built into libcper-parse and our phytium-ras includes <libcper/base64.h>.
+Add the header back to the install list.
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+diff --git a/include/libcper/meson.build b/include/libcper/meson.build
+index 89515be..ddd1f75 100644
+--- a/include/libcper/meson.build
++++ b/include/libcper/meson.build
+@@ -5,6 +5,7 @@ install_headers(
+     'cper-parse-str.h',
+     'cper-utils.h',
+     'common-utils.h',
++    'base64.h',
+     subdir: 'libcper',
+     preserve_path: true,
+ )

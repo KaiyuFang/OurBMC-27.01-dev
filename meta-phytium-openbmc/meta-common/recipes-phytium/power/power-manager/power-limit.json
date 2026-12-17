@@ -1,0 +1,75 @@
+{
+    "samplePeriod": 1,
+    "errorDerivativeCoeff": 0.1,
+    "powerLimitMin": 340,
+    "permissibleErrorCoeff": 0.05,
+    "modules": [
+        {
+            "name": "chassis_fan",
+            "min": 80,
+            "max": 320,
+            "level": 0,
+            "type": "Fan",
+            "zone": [
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM1",
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM2",
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM3",
+                "/xyz/openbmc_project/control/fanpwm/Chassis_PWM4"
+            ],
+            "pid": {
+                "outputMin": 10,
+                "outputMax": 255,
+                "proportionalCoeff": 0.25,
+                "integralCoeff": 0.35,
+                "integralLimitMin": 10,
+                "integralLimitMax": 255,
+                "derivativeCoeff": 0.5
+            }
+        },
+        {
+            "name": "cpu_fan",
+            "min": 40,
+            "max": 160,
+            "level": 1,
+            "type": "Fan",
+            "zone": [
+                "/xyz/openbmc_project/control/fanpwm/CPU0_PWM",
+                "/xyz/openbmc_project/control/fanpwm/CPU1_PWM"
+            ],
+            "pid": {
+                "outputMin": 10,
+                "outputMax": 255,
+                "proportionalCoeff": 0.3,
+                "integralCoeff": 0.35,
+                "integralLimitMin": 10,
+                "integralLimitMax": 255,
+                "derivativeCoeff": 0.5
+            }
+        },
+        {
+            "name": "cpu",
+            "min": 30,
+            "max": 300,
+            "level": 2,
+            "type": "SE",
+            "outputMin": 50,
+            "outputMax": 2100,
+            "stepwise": {
+                "700": 50,
+                "715": 100,
+                "730": 200,
+                "760": 400,
+                "790": 600,
+                "815": 800,
+                "840": 1000,
+                "860": 1200,
+                "880": 1400,
+                "905": 1600,
+                "920": 1800,
+                "930": 1900,
+                "940": 2000,
+                "950": 2100
+            }
+        }
+    ]
+}

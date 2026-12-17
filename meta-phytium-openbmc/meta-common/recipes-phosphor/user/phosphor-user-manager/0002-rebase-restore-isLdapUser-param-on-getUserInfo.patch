@@ -1,0 +1,51 @@
+From 1e43dd72e700d78646f46251efcef3eeedccfbc4 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 23:17:27 +0800
+Subject: [PATCH] rebase: restore isLdapUser param on getUserInfo
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ user_mgr.cpp | 6 ++++--
+ user_mgr.hpp | 2 +-
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/user_mgr.cpp b/user_mgr.cpp
+index 15536a5..73ee7c9 100644
+--- a/user_mgr.cpp
++++ b/user_mgr.cpp
+@@ -1522,14 +1522,16 @@ void UserMgr::executeGroupDeletion(const char* groupName)
+     executeCmd("/usr/sbin/groupdel", groupName);
+ }
+ 
+-UserInfoMap UserMgr::getUserInfo(std::string userName)
++UserInfoMap UserMgr::getUserInfo(std::string userName, bool isLdapUser)
+ {
+     using UserType =
+         sdbusplus::common::xyz::openbmc_project::user::Manager::UserType;
+     using sdbusplus::common::xyz::openbmc_project::user::convertForMessage;
+     UserInfoMap userInfo;
+     // Check whether the given user is local user or not.
+-    if (isUserExist(userName))
++    // When the caller marks the session as an LDAP user, take the LDAP branch
++    // even if a local user with the same name exists.
++    if (isUserExist(userName) && !isLdapUser)
+     {
+         const auto& user = usersList[userName];
+         userInfo.emplace("UserPrivilege", user.get()->userPrivilege());
+diff --git a/user_mgr.hpp b/user_mgr.hpp
+index e22542b..ec03a74 100644
+--- a/user_mgr.hpp
++++ b/user_mgr.hpp
+@@ -395,7 +395,7 @@ class UserMgr : public Ifaces
+      *  @param[in] - user name
+      *  @return -  map of user properties
+      **/
+-    UserInfoMap getUserInfo(std::string userName) override;
++    UserInfoMap getUserInfo(std::string userName, bool isLdapUser) override;
+ 
+     /** @brief get IPMI user count
+      *  method to get IPMI user count
+-- 
+2.43.0
+

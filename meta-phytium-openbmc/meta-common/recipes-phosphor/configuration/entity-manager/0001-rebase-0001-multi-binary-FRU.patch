@@ -1,0 +1,229 @@
+From 998d55c57469f9caef9ba4abbde82cf15a0c9ec4 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:50:40 +0800
+Subject: [PATCH] rebase: 0001 multi binary FRU
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ src/fru_device/fru_device.cpp | 153 ++++++++++++++++++++++++++--------
+ 1 file changed, 120 insertions(+), 33 deletions(-)
+
+diff --git a/src/fru_device/fru_device.cpp b/src/fru_device/fru_device.cpp
+index 4feeb91..37a0e02 100644
+--- a/src/fru_device/fru_device.cpp
++++ b/src/fru_device/fru_device.cpp
+@@ -58,12 +58,14 @@ constexpr const char* blocklistPath = PACKAGE_DIR "blacklist.json";
+ 
+ const static constexpr uint32_t baseboardFruBus = 0;
+ const static constexpr uint8_t baseboardFruAddress = 0;
+-const static constexpr char* baseboardFruLocation =
+-    "/etc/fru/baseboard.fru.bin";
++const static constexpr char* baseboardFruName = "baseboard.fru.bin";
+ 
+ const static constexpr char* i2CDevLocation = "/dev";
+ 
+ constexpr const char* fruDevice16BitDetectMode = FRU_DEVICE_16BITDETECTMODE;
++const static constexpr char* fruBinLocation = "/etc/fru/";
++const static constexpr char* whiteListBinPath = PACKAGE_DIR "whiteListBin.json";
++static std::flat_map<std::string, uint16_t> whiteListBinName;
+ 
+ // TODO Refactor these to not be globals
+ // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+@@ -83,6 +85,11 @@ bool updateFruProperty(const std::string& propertyValue, uint32_t bus,
+                        FruDetails& fruDetails,
+                        sdbusplus::asio::object_server& objServer);
+ 
++uint16_t setBusAddressValue(const uint8_t& bus, const uint8_t& address)
++{
++    return bus << 8 | address;
++}
++
+ // Given a bus/address, produce the path in sysfs for an eeprom.
+ static std::string getEepromPath(size_t bus, size_t address)
+ {
+@@ -685,6 +692,47 @@ AddressBlocklistResult loadAddressBlocklist(const nlohmann::json& data)
+ 
+ // once the bus blocklist is made non global,
+ // return it here too.
++void loadWhiteListBinName(const char* path)
++{
++    std::ifstream whiteListStream(path);
++    if (!whiteListStream.good())
++    {
++        std::cerr << "Cannot open whiteListBin.json file.\n\n";
++        return;
++    }
++
++    nlohmann::json data =
++        nlohmann::json::parse(whiteListStream, nullptr, false);
++    if (data.is_discarded())
++    {
++        std::cerr << "WhiteList file error\n";
++        std::exit(EXIT_FAILURE);
++    }
++
++    if (data.count("names") == 1)
++    {
++        auto& names = data.at("names");
++        if (names.type() != nlohmann::json::value_t::array)
++        {
++            std::cerr << "Invalid names\n";
++            std::exit(EXIT_FAILURE);
++        }
++
++        try
++        {
++            for (auto& name : names)
++            {
++                whiteListBinName.emplace(name.get<std::string>(), 0);
++            }
++        }
++        catch (const nlohmann::detail::type_error& e)
++        {
++            std::cerr << "Invalid bus type: " << e.what() << "\n";
++            std::exit(EXIT_FAILURE);
++        }
++    }
++}
++
+ std::set<size_t> loadBlocklist(const char* path)
+ {
+     std::ifstream blocklistStream(path);
+@@ -980,19 +1028,19 @@ void addFruObjectToDbus(std::vector<uint8_t>& device, FruDetails& fruDetails,
+     iface->initialize();
+ }
+ 
+-static bool readBaseboardFRU(std::vector<uint8_t>& baseboardFRU)
++static bool readFruBin(std::vector<uint8_t>& fruBin, const std::string& name)
+ {
+-    // try to read baseboard fru from file
+-    std::ifstream baseboardFRUFile(baseboardFruLocation, std::ios::binary);
+-    if (baseboardFRUFile.good())
+-    {
+-        baseboardFRUFile.seekg(0, std::ios_base::end);
+-        size_t fileSize = static_cast<size_t>(baseboardFRUFile.tellg());
+-        baseboardFRU.resize(fileSize);
+-        baseboardFRUFile.seekg(0, std::ios_base::beg);
+-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+-        char* charOffset = reinterpret_cast<char*>(baseboardFRU.data());
+-        baseboardFRUFile.read(charOffset, fileSize);
++    // try to read fru from file
++    fruBin.clear();
++    std::string fileName = fruBinLocation + name;
++    std::ifstream fruBinFile(fileName.c_str(), std::ios::binary);
++    if (fruBinFile.good())
++    {
++        fruBinFile.seekg(0, std::ios_base::end);
++        size_t fileSize = static_cast<size_t>(fruBinFile.tellg());
++        fruBin.resize(fileSize);
++        fruBinFile.seekg(0, std::ios_base::beg);
++        fruBinFile.read(reinterpret_cast<char*>(fruBin.data()), fileSize);
+     }
+     else
+     {
+@@ -1048,21 +1096,23 @@ bool writeFRU(uint8_t bus, uint8_t address, const std::vector<uint8_t>& fru)
+         lg2::error("Invalid fru format during writeFRU");
+         return false;
+     }
+-    // baseboard fru
+-    if (bus == baseboardFruBus && address == baseboardFruAddress)
++    // Binary for FRUs
++    uint16_t value16 = setBusAddressValue(bus, address);
++    for (const auto& [name, value] : whiteListBinName)
+     {
+-        std::ofstream file(baseboardFruLocation, std::ios_base::binary);
+-        if (!file.good())
++        if (value16 == value)
+         {
+-            lg2::error("Error opening file {PATH}", "PATH",
+-                       baseboardFruLocation);
+-            throw DBusInternalError();
+-            return false;
++            std::string fileName = fruBinLocation + name;
++            std::ofstream file(fileName.c_str(), std::ios_base::binary);
++            if (!file.good())
++            {
++                lg2::error("Error opening file {PATH}", "PATH", fileName);
++                throw DBusInternalError();
++                return false;
++            }
++            file.write(reinterpret_cast<const char*>(fru.data()), fru.size());
++            return file.good();
+         }
+-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+-        const char* charOffset = reinterpret_cast<const char*>(fru.data());
+-        file.write(charOffset, fru.size());
+-        return file.good();
+     }
+ 
+     if (hasEepromFile(bus, address))
+@@ -1286,14 +1336,50 @@ static void publishFrusOnBus(
+ {
+     if (busNum == baseboardFruBus)
+     {
+-        std::vector<uint8_t> baseboardFRU;
+-        if (readBaseboardFRU(baseboardFRU))
++        std::vector<uint8_t> fruBin;
++        size_t bus = 1;
++        size_t address = 0;
++
++        for (auto&& [name, value] : whiteListBinName)
+         {
+-            // If no device on i2c bus 0, the insertion will happen.
+-            auto bus0 = busmap.try_emplace(baseboardFruBus,
+-                                           std::make_shared<DeviceMap>());
+-            bus0.first->second->insert_or_assign(baseboardFruAddress,
+-                                                 baseboardFRU);
++            if (readFruBin(fruBin, name))
++            {
++                if (!name.compare(baseboardFruName))
++                {
++                    // If no device on i2c bus 0, the insertion will happen.
++                    auto bus0 = busmap.try_emplace(
++                        baseboardFruBus, std::make_shared<DeviceMap>());
++                    bus0.first->second->insert_or_assign(baseboardFruAddress,
++                                                         fruBin);
++                    value = 0;
++                    continue;
++                }
++                auto deviceMap = busmap.find(bus);
++                while (deviceMap != busmap.end() &&
++                       deviceMap->second->count(address))
++                {
++                    address++;
++                    if (address == 255)
++                    {
++                        bus++;
++                        address = 0;
++                        deviceMap = busmap.find(bus);
++                    }
++                }
++                if (deviceMap == busmap.end())
++                {
++                    DeviceMap fru;
++                    fru.emplace(address, fruBin);
++                    busmap.emplace(bus, std::make_shared<DeviceMap>(fru));
++                }
++                else if (!deviceMap->second->count(address))
++                {
++                    deviceMap->second->emplace(address, fruBin);
++                }
++                value = setBusAddressValue(static_cast<uint8_t>(bus),
++                                           static_cast<uint8_t>(address));
++                address++;
++            }
+         }
+     }
+ 
+@@ -1539,6 +1625,7 @@ int main()
+     // once busBlocklist is moved to be non global,
+     // add it here
+     fruDetails.addressBlocklist = loadBlocklist(blocklistPath);
++    loadWhiteListBinName(whiteListBinPath);
+ 
+     systemBus->request_name("xyz.openbmc_project.FruDevice");
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,33 @@
+From 6fffc29640912f444a93be70c6c01b6ce6bfd5a6 Mon Sep 17 00:00:00 2001
+From: fangkaiyu <fangkaiyu1783@phytium.com.cn>
+Date: Thu, 9 Jul 2026 18:42:10 +0800
+Subject: [PATCH] nbdkit: remove hardcoded -quiet for xorriso compatibility
+
+The ISO plugin unconditionally passes the -quiet option to the ISO
+generation tool, which xorriso does not support in -as mkisofs mode.
+
+Remove this option to allow xorriso to be used as the ISO generator.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Change-Id: I02131e46216157c8b37c40d0c7bebddfea1f8ba4
+Signed-off-by: fangkaiyu <fangkaiyu1783@phytium.com.cn>
+---
+ plugins/iso/iso.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/plugins/iso/iso.c b/plugins/iso/iso.c
+index 1a6eed76..c300fc1c 100644
+--- a/plugins/iso/iso.c
++++ b/plugins/iso/iso.c
+@@ -100,7 +100,6 @@ make_iso (void)
+    */
+   fprintf (fp, " -as mkisofs");
+ #endif
+-  fprintf (fp, " -quiet");
+   if (params)
+     fprintf (fp, " %s", params);
+   for (i = 0; i < dirs.len; ++i) {
+--
+2.43.0
+

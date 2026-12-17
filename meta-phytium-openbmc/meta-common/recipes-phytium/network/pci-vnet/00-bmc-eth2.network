@@ -1,0 +1,7 @@
+[Match]
+Name=eth2
+[Address]
+Address=192.168.30.100/24
+[Network]
+LinkLocalAddressing=no
+IPv6AcceptRA=no

@@ -1,0 +1,81 @@
+meta-phytium-test
+=================
+
+Minimal board support for running current OpenBMC master (`whinlatter`) on a
+Phytium E2000 (PE2201) based BMC card.
+
+This layer is intentionally self-contained: it does not modify anything in
+`meta-phosphor`, `meta-aspeed` or `oe-core`, and it carries only the files an
+E2000 BMC needs to boot - a machine definition, the Phytium kernel and U-Boot
+recipes, and the device tree.
+
+
+Provenance
+----------
+
+The BSP content is derived from the OurBMC community layers `meta-phytium` and
+`meta-phytium-openbmc` (https://gitee.com/ourbmc/openbmc, branch OurBMC-26.07),
+which are dual licensed Apache-2.0 / MIT by Phytium and the OurBMC project.
+Device trees, the kernel defconfig, the U-Boot MMC patch and the `pbf` boot
+blob are taken from there unmodified; copyright headers inside those files are
+preserved.  The machine here is modelled on the community `e2tss` machine, the
+simplest of the three E2000 BMC variants (no trusted-boot, no PLDM).
+
+
+What had to change for master
+-----------------------------
+
+The community layer targets OpenBMC 2.18-era releases (Yocto scarthgap /
+walnascar).  Upstream master has moved on in three ways that matter for this
+board:
+
+1. `fitImage` is no longer a valid `KERNEL_IMAGETYPE`.  oe-core now raises
+   `fitImage is no longer supported as a KERNEL_IMAGETYPE(S)` and builds the
+   FIT image in a separate `linux-yocto-fitimage` recipe.  `phytium.inc`
+   therefore follows the pattern of `meta-aspeed`'s `aspeed.inc`:
+   the kernel builds a plain `Image`, `KERNEL_CLASSES` is
+   `kernel-fit-extra-artifacts`, and `image_types_phosphor` picks up
+   `fitImage-${INITRAMFS_IMAGE}-${MACHINE}-${MACHINE}`.
+
+2. `conf/machine/include/obmc-bsp-common.inc` is now pulled in from the build
+   directory template rather than from the machine include, matching the other
+   master machine templates.
+
+3. The vendored copy of `u-boot.inc` that the community layer carries has been
+   dropped in favour of `require recipes-bsp/u-boot/u-boot.inc`, which in
+   master already handles `UBOOT_MAKE_TARGET` and `UBOOT_DTB` deployment.
+
+The BMC device trees are installed into the kernel source and registered in
+`arch/arm64/boot/dts/phytium/Makefile` by `do_patch:append` in the kernel
+recipe, because the community layer relies on implicit `make` behaviour for
+dtbs that are not listed in `dtb-y`.
+
+
+Building
+--------
+
+    . setup phytium-e2000
+    bitbake obmc-phosphor-image
+
+Artifacts land in `build/phytium-e2000/tmp/deploy/images/phytium-e2000/`:
+
+    u-boot-phytium.bin                      PBF + U-Boot, flash offset 0x0
+    fitImage-obmc-phosphor-initramfs-...    kernel + initramfs + dtb, 0x300000
+    obmc-phosphor-image-phytium-e2000.static.mtd   whole 64MiB flash image
+
+The `pbf` blob depends on the DDR configuration of the actual card; a board
+whose DDR layout differs from the community `e2tss` reference needs its own
+`pbf-<machine>.bin` (see `recipes-bsp/u-boot/phytium-pbf.inc`).
+
+
+Known gaps
+----------
+
+* `MACHINE_FEATURES` is deliberately minimal - only `obmc-host-ipmi` is added,
+  and `virtual/obmc-system-mgmt` stays on the upstream default package group.
+  The community machines swap in `packagegroup-phytium-apps`, sensors, GPIO
+  manager and the Phytium OEM IPMI commands; none of that is required to boot.
+* Only a 64MiB single-slot NOR flash layout is described; the community A/B
+  (rofs-a/rofs-b) eMMC layout in `emmc-phytium.wks.in` is not carried here.
+* Verified by build and boot-log inspection only, not by a full functional
+  test of IPMI/Redfish.

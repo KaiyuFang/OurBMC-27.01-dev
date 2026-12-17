@@ -1,0 +1,41 @@
+From b9ff051732d6d56f31d73b0407daf21fbc08ae0a Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:45:43 +0800
+Subject: [PATCH] rebase: 0006 IpmbSensor CommandData
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ src/ipmb/IpmbSensor.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/src/ipmb/IpmbSensor.cpp b/src/ipmb/IpmbSensor.cpp
+index d2be425..0799593 100644
+--- a/src/ipmb/IpmbSensor.cpp
++++ b/src/ipmb/IpmbSensor.cpp
+@@ -627,6 +627,22 @@ void IpmbSensor::parseConfigValues(const SensorBaseConfigMap& entry)
+                              findCommand->second);
+     }
+ 
++    auto findCommandData = entry.find("CommandData");
++    if (findCommandData != entry.end())
++    {
++        auto commandDataVector =
++            std::get_if<std::vector<uint64_t>>(&findCommandData->second);
++        if (commandDataVector != nullptr)
++        {
++            commandData.clear();
++            commandData.reserve(commandDataVector->size());
++            for (auto& val : *commandDataVector)
++            {
++                commandData.emplace_back(static_cast<uint8_t>(val));
++            }
++        }
++    }
++
+     readState = getPowerState(entry);
+ }
+ 
+-- 
+2.43.0
+

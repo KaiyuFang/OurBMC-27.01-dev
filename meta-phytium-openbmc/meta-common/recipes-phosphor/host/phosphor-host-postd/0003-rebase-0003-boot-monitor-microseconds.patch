@@ -1,0 +1,155 @@
+From c108fe119fb880331efce84c3a08030d4e8bebd6 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:53:32 +0800
+Subject: [PATCH] rebase: 0003 boot-monitor microseconds
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ monitor/host_postd_monitor.cpp | 27 ++++++++++++++-------------
+ monitor/host_postd_monitor.hpp | 13 +++++++------
+ 2 files changed, 21 insertions(+), 19 deletions(-)
+
+diff --git a/monitor/host_postd_monitor.cpp b/monitor/host_postd_monitor.cpp
+index 6621c77..6151a4b 100644
+--- a/monitor/host_postd_monitor.cpp
++++ b/monitor/host_postd_monitor.cpp
+@@ -83,10 +83,10 @@ inline std::string_view lastToken(std::string_view value) noexcept
+     return (pos == std::string_view::npos) ? value : value.substr(pos + 1);
+ }
+ 
+-inline uint64_t nowEpochSeconds() noexcept
++inline uint64_t nowEpochMicroseconds() noexcept
+ {
+     using namespace std::chrono;
+-    return duration_cast<seconds>(system_clock::now().time_since_epoch())
++    return duration_cast<microseconds>(system_clock::now().time_since_epoch())
+         .count();
+ }
+ 
+@@ -327,11 +327,12 @@ void BootProgressMonitor::recordProgressWithRestartCause(
+ 
+ void BootProgressMonitor::updateBootProgress(
+     std::string_view value, AdditionalInfo&& info,
+-    const std::optional<uint64_t>& overrideEpochSeconds)
++    const std::optional<uint64_t>& overrideEpochMicroseconds)
+ {
+     const std::string_view token = lastToken(value);
+     const std::string trimmed(token);
+-    const uint64_t ts = overrideEpochSeconds.value_or(nowEpochSeconds());
++    const uint64_t ts =
++        overrideEpochMicroseconds.value_or(nowEpochMicroseconds());
+ 
+     // Upsert record in boot history, keeping only the latest per stage name.
+     auto it = std::find_if(
+@@ -350,7 +351,7 @@ void BootProgressMonitor::updateBootProgress(
+     }
+ }
+ 
+-void BootProgressMonitor::adjustPowerOnTimestamp(uint64_t epochSeconds)
++void BootProgressMonitor::adjustPowerOnTimestamp(uint64_t epochMicroseconds)
+ {
+     const std::string_view powerOnCategory = "PowerOn";
+     auto it = std::find_if(bootHistory.begin(), bootHistory.end(),
+@@ -360,7 +361,7 @@ void BootProgressMonitor::adjustPowerOnTimestamp(uint64_t epochSeconds)
+ 
+     if (it != bootHistory.end())
+     {
+-        it->timestamp = epochSeconds;
++        it->timestamp = epochMicroseconds;
+     }
+ }
+ 
+@@ -385,7 +386,7 @@ void BootProgressMonitor::fetchBootProgressSnapshot()
+                     {
+                         info["BiosVersion"] = biosVersion;
+                     }
+-                    uint64_t useTs = nowEpochSeconds();
++                    uint64_t useTs = nowEpochMicroseconds();
+                     if (!ec2)
+                     {
+                         useTs = ts;
+@@ -471,7 +472,7 @@ void BootProgressMonitor::handleWatchdogTimerUseChange(
+     }
+ 
+     const std::string osRunning = convertForMessage(ProgressStages::OSRunning);
+-    const uint64_t epoch = nowEpochSeconds();
++    const uint64_t epoch = nowEpochMicroseconds();
+ 
+     setBootProgressWithTimestamp(osRunning, {}, epoch);
+ }
+@@ -513,7 +514,7 @@ void BootProgressMonitor::handlePostCode(const postcode_t& postcode)
+     }();
+ 
+     auto [stage, status, errMsg] = mapPostCodeToStage(packed);
+-    const uint64_t epoch = nowEpochSeconds();
++    const uint64_t epoch = nowEpochMicroseconds();
+ 
+     AdditionalInfo info;
+     info["Status"] = std::move(status);
+@@ -531,13 +532,13 @@ void BootProgressMonitor::handlePostCode(const postcode_t& postcode)
+ }
+ 
+ void BootProgressMonitor::setBootProgressWithTimestamp(
+-    const std::string& stage, AdditionalInfo&& info, uint64_t epochSeconds)
++    const std::string& stage, AdditionalInfo&& info, uint64_t epochMicroseconds)
+ {
+     sdbusplus::asio::setProperty(
+         *conn, hostService, hostObjPath, std::string{kBootProgressIface},
+         std::string{kBootProgressProp}, stage,
+         [this, stage, info = std::move(info),
+-         epochSeconds](const boost::system::error_code& ec1) mutable {
++         epochMicroseconds](const boost::system::error_code& ec1) mutable {
+             if (ec1)
+             {
+                 std::cerr << "Failed to set BootProgress: " << ec1.message()
+@@ -545,12 +546,12 @@ void BootProgressMonitor::setBootProgressWithTimestamp(
+                 return;
+             }
+ 
+-            updateBootProgress(stage, std::move(info), epochSeconds);
++            updateBootProgress(stage, std::move(info), epochMicroseconds);
+ 
+             sdbusplus::asio::setProperty(
+                 *conn, hostService, hostObjPath,
+                 std::string{kBootProgressIface},
+-                std::string{kBootProgressLastUpdateProp}, epochSeconds,
++                std::string{kBootProgressLastUpdateProp}, epochMicroseconds,
+                 [](const boost::system::error_code& ec2) {
+                     if (ec2)
+                     {
+diff --git a/monitor/host_postd_monitor.hpp b/monitor/host_postd_monitor.hpp
+index ae3dcd7..07b2eaa 100644
+--- a/monitor/host_postd_monitor.hpp
++++ b/monitor/host_postd_monitor.hpp
+@@ -65,9 +65,9 @@ class BootProgressMonitor
+     void recordProgressWithRestartCause(std::string_view progress);
+     /* Update boot progress with optional additional info and override
+      * timestamp. */
+-    void updateBootProgress(
+-        std::string_view value, AdditionalInfo&& info = {},
+-        const std::optional<uint64_t>& overrideEpochSeconds = std::nullopt);
++    void updateBootProgress(std::string_view value, AdditionalInfo&& info = {},
++                            const std::optional<uint64_t>&
++                                overrideEpochMicroseconds = std::nullopt);
+     /* Read current BootProgress/LastUpdate from DBus and sync local cache. */
+     void fetchBootProgressSnapshot();
+     /* Route property change notifications to handlers. */
+@@ -83,10 +83,11 @@ class BootProgressMonitor
+     /* Translate POST codes into boot progress records and push them to DBus. */
+     void handlePostCode(const postcode_t& postcode);
+     /* Helper to set BootProgress and timestamp then cache locally. */
+-    void setBootProgressWithTimestamp(
+-        const std::string& stage, AdditionalInfo&& info, uint64_t epochSeconds);
++    void setBootProgressWithTimestamp(const std::string& stage,
++                                      AdditionalInfo&& info,
++                                      uint64_t epochMicroseconds);
+     /* Adjust existing PowerOn record timestamp to align with boot progress. */
+-    void adjustPowerOnTimestamp(uint64_t epochSeconds);
++    void adjustPowerOnTimestamp(uint64_t epochMicroseconds);
+ 
+     std::shared_ptr<sdbusplus::asio::connection> conn;
+     sdbusplus::asio::object_server server;
+-- 
+2.43.0
+

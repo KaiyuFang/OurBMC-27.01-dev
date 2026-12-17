@@ -1,0 +1,14 @@
+[Unit]
+Description=Start Remote Debug Task
+Conflicts=obmc-host-stopped@0.target
+
+[Service]
+Type=simple
+EnvironmentFile={envfiledir}/remote-debug
+WorkingDirectory=/tmp
+ExecStartPre=/bin/sh -c 'if [ $(busctl get-property $(mapper get-service /org/openbmc/control/power0) /org/openbmc/control/power0 org.openbmc.control.Power pgood  | sed '\''s/i\s*[1]/on/'\'' | grep on | wc -l) -eq 0 ]; then echo "Cannot start after shutdown"; exit 1; fi'
+ExecStartPre=/usr/share/openocd/pre.sh
+ExecStart=/usr/bin/openocd -c ${{EXTCMD}} -f ${{INTF}} -f ${{TARGET}}
+ExecStopPost=/usr/share/openocd/post.sh
+
+StartLimitBurst=2

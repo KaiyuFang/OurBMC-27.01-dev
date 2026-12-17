@@ -1,0 +1,194 @@
+[
+  {
+    "name": "Znoe0 Strategy",
+    "groups": [
+      {
+        "name": "Zone0",
+        "interface": "xyz.openbmc_project.Control.ThermalMode",
+        "property": { "name": "Current" }
+      }
+    ],
+    "triggers": [
+      {
+        "class": "init",
+        "method": "get_properties"
+      },
+      {
+        "class": "signal",
+        "signal": "properties_changed"
+      }
+    ],
+    "actions": [
+      {
+        "name": "manual_monitor_mode",
+        "state": "MANUAL",
+        "zones": [
+          "CPU_Zone"
+        ],
+        "manual": true
+      },
+      {
+        "name": "manual_monitor_mode",
+        "state": "AUTOMATIC",
+        "zones": [
+          "CPU_Zone"
+        ],
+        "manual": false
+      }
+    ]
+  },
+  {
+    "name": "Znoe1 Strategy",
+    "groups": [
+      {
+        "name": "Zone1",
+        "interface": "xyz.openbmc_project.Control.ThermalMode",
+        "property": { "name": "Current" }
+      }
+    ],
+    "triggers": [
+      {
+        "class": "init",
+        "method": "get_properties"
+      },
+      {
+        "class": "signal",
+        "signal": "properties_changed"
+      }
+    ],
+    "actions": [
+      {
+        "name": "manual_monitor_mode",
+        "state": "MANUAL",
+        "zones": [
+          "Chassis_Zone"
+        ],
+        "manual": true
+      },
+      {
+        "name": "manual_monitor_mode",
+        "state": "AUTOMATIC",
+        "zones": [
+          "Chassis_Zone"
+        ],
+        "manual": false
+      }
+    ]
+  },
+  {
+    "name": "CPU Temp Control",
+    "groups": [
+      {
+        "name": "CPU Temp",
+        "interface": "xyz.openbmc_project.Sensor.Value",
+        "property": { "name": "Value" }
+      }
+    ],
+    "triggers": [
+      {
+        "class": "init",
+        "method": "get_properties"
+      },
+      {
+        "class": "signal",
+        "signal": "properties_changed"
+      },
+      {
+        "class": "timer",
+        "type": "repeating",
+        "interval": 2000000,
+        "preload_groups": true
+      }
+    ],
+    "actions": [
+      {
+        "name": "set_net_increase_target",
+        "groups": [
+          {
+            "name": "CPU Temp",
+            "interface": "xyz.openbmc_project.Sensor.Value",
+            "property": { "name": "Value" }
+          }
+        ],
+        "zones": [
+          "CPU_Zone"
+        ],
+        "state" : 50.0,
+        "delta": 2
+      },
+      {
+        "name": "set_net_decrease_target",
+        "groups": [
+          {
+            "name": "CPU Temp",
+            "interface": "xyz.openbmc_project.Sensor.Value",
+            "property": { "name": "Value" }
+          }
+        ],
+        "zones": [
+          "CPU_Zone"
+        ],
+        "state" : 47.0,
+        "delta": 2
+      }
+    ]
+  },
+  {
+    "name": "Board Ambient Temp Control",
+    "groups": [
+      {
+        "name": "Board Ambient Temp",
+        "interface": "xyz.openbmc_project.Sensor.Value",
+        "property": { "name": "Value" }
+      }
+    ],
+    "triggers": [
+      {
+        "class": "init",
+        "method": "get_properties"
+      },
+      {
+        "class": "signal",
+        "signal": "properties_changed"
+      },
+      {
+        "class": "timer",
+        "type": "repeating",
+        "interval": 2000000,
+        "preload_groups": true
+      }
+    ],
+    "actions": [
+      {
+        "name": "set_net_increase_target",
+        "groups": [
+          {
+            "name": "Board Ambient Temp",
+            "interface": "xyz.openbmc_project.Sensor.Value",
+            "property": { "name": "Value" }
+          }
+        ],
+        "zones": [
+          "Chassis_Zone"
+        ],
+        "state" : 55.0,
+        "delta": 2
+      },
+      {
+        "name": "set_net_decrease_target",
+        "groups": [
+          {
+            "name": "Board Ambient Temp",
+            "interface": "xyz.openbmc_project.Sensor.Value",
+            "property": { "name": "Value" }
+          }
+        ],
+        "zones": [
+          "Chassis_Zone"
+        ],
+        "state" : 50.0,
+        "delta": 2
+      }
+    ]
+  }
+]

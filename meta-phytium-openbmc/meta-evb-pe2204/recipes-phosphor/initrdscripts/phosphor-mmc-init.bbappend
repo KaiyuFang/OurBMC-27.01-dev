@@ -1,0 +1,2 @@
+require ${@bb.utils.contains('IMAGE_CLASSES', 'ourbmc-dm-verity', 'dm-verity.inc', '', d)}
+SRC_URI:append = "${@bb.utils.contains('IMAGE_CLASSES', 'ourbmc-dm-verity', ' file://mmc-init-dm-verity.patch', '', d)}"

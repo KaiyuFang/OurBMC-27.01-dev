@@ -1,0 +1,9 @@
+[Unit]
+Description=Power Good Management
+After=mapper-wait@-xyz-openbmc_project-state-chassis%i.service
+After=mapper-wait@-xyz-openbmc_project-state-host%i.service
+
+[Service]
+RemainAfterExit=no
+Type=oneshot
+ExecStart=/usr/bin/phytium-util powergood %i

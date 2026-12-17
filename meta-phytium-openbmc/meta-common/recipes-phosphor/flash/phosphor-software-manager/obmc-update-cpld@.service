@@ -1,0 +1,8 @@
+[Unit]
+Description=Update board cpld %I.
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+EnvironmentFile={envfiledir}/obmc/update
+ExecStart=/usr/local/update-cpld.sh /tmp/images/%i

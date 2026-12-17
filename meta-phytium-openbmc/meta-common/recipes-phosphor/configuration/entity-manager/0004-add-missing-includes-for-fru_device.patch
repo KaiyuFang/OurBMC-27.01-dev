@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fky <fky@local>
+Date: Wed, 16 Dec 2026 00:00:00 +0800
+Subject: [PATCH] entity-manager: add <iostream> needed by the multi-binary FRU patch
+
+0001-rebase-0001-multi-binary-FRU.patch uses std::cerr in fru_device.cpp
+but never adds <iostream>, so the file does not compile.
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+diff --git a/src/fru_device/fru_device.cpp b/src/fru_device/fru_device.cpp
+index 4feeb91..d80a2b8 100644
+--- a/src/fru_device/fru_device.cpp
++++ b/src/fru_device/fru_device.cpp
+@@ -31,6 +31,7 @@
+ #include <functional>
+ #include <future>
+ #include <iomanip>
++#include <iostream>
+ #include <limits>
+ #include <map>
+ #include <optional>

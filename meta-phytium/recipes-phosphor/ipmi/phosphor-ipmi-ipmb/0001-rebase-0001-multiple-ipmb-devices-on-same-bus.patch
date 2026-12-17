@@ -1,0 +1,212 @@
+From 680426a059f9ad284f9e3c9924c1b01ac052e5a5 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 22:14:10 +0800
+Subject: [PATCH] rebase: 0001 multiple ipmb devices on same bus
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ ipmbbridged.cpp | 72 ++++++++++++++++++++++++++++++++++++-------------
+ ipmbbridged.hpp | 16 +++++++++--
+ 2 files changed, 67 insertions(+), 21 deletions(-)
+
+diff --git a/ipmbbridged.cpp b/ipmbbridged.cpp
+index a2bcf6b..8c9ca62 100644
+--- a/ipmbbridged.cpp
++++ b/ipmbbridged.cpp
+@@ -40,7 +40,8 @@ static constexpr const char* ipmbDbusIntf = "org.openbmc.Ipmb";
+ boost::asio::io_context io;
+ auto conn = std::make_shared<sdbusplus::asio::connection>(io);
+ 
+-static std::list<IpmbChannel> ipmbChannels;
++static boost::container::flat_map<std::string, std::unique_ptr<IpmbChannel>>
++    ipmbChannels;
+ static const std::unordered_map<std::string, ipmbChannelType>
+     ipmbChannelTypeMap = {{"me", ipmbChannelType::me},
+                           {"ipmb", ipmbChannelType::ipmb}};
+@@ -374,6 +375,16 @@ void IpmbChannel::processI2cEvent()
+         goto end;
+     }
+ 
++    // Channels that handle different slave addresses
++    for (const auto& [index, addr] : *ipmbRqTargetAddresses)
++    {
++        if (ipmbFrame->Header.Req.rqSA == addr)
++        {
++            channelIdx = index;
++            break;
++        }
++    }
++
+     // if it is message received from ipmb channel, send out dbus signal
+     if (getChannelType() == ipmbChannelType::ipmb)
+     {
+@@ -528,8 +539,9 @@ IpmbChannel::IpmbChannel(boost::asio::io_context& io,
+                          uint8_t ipmbRqTargetAddress, uint8_t channelIdx,
+                          std::shared_ptr<IpmbCommandFilter> commandFilter) :
+     i2cTargetDescriptor(io), ipmbBmcTargetAddress(ipmbBmcTargetAddress),
+-    ipmbRqTargetAddress(ipmbRqTargetAddress), channelIdx(channelIdx),
+-    commandFilter(commandFilter)
++    ipmbRqTargetAddresses(std::make_unique<IpmbRqTargetAddrMap>(
++        std::move(IpmbRqTargetAddrMap{{channelIdx, ipmbRqTargetAddress}}))),
++    channelIdx(channelIdx), commandFilter(commandFilter)
+ {}
+ 
+ int IpmbChannel::ipmbChannelInit(const char* ipmbI2cTarget)
+@@ -686,7 +698,7 @@ uint8_t IpmbChannel::getBmcTargetAddress()
+ 
+ uint8_t IpmbChannel::getRqTargetAddress()
+ {
+-    return ipmbRqTargetAddress;
++    return (*ipmbRqTargetAddresses)[channelIdx];
+ }
+ 
+ uint8_t IpmbChannel::getDevIndex()
+@@ -694,9 +706,9 @@ uint8_t IpmbChannel::getDevIndex()
+     return channelIdx >> 2;
+ }
+ 
+-uint8_t IpmbChannel::getChannelIdx()
++void IpmbChannel::setChannelIdx(uint8_t index)
+ {
+-    return channelIdx;
++    channelIdx = index;
+ }
+ 
+ ipmbChannelType IpmbChannel::getChannelType()
+@@ -704,6 +716,18 @@ ipmbChannelType IpmbChannel::getChannelType()
+     return static_cast<ipmbChannelType>((channelIdx & 3));
+ }
+ 
++const std::unique_ptr<IpmbRqTargetAddrMap>&
++    IpmbChannel::getIpmbRqTargetAddresses() const
++{
++    return ipmbRqTargetAddresses;
++}
++
++void IpmbChannel::setIpmbRqTargetAddresses(const uint8_t index,
++                                           const uint8_t reqAddr)
++{
++    (*ipmbRqTargetAddresses)[index] = reqAddr;
++}
++
+ void IpmbChannel::addFilter(const uint8_t respNetFn, const uint8_t cmd)
+ {
+     if (commandFilter)
+@@ -779,14 +803,13 @@ std::tuple<int, uint8_t, uint8_t, uint8_t, uint8_t, std::vector<uint8_t>>
+ 
+ static IpmbChannel* getChannel(uint8_t reqChannel)
+ {
+-    auto channel =
+-        std::find_if(ipmbChannels.begin(), ipmbChannels.end(),
+-                     [reqChannel](IpmbChannel& channel) {
+-                         return channel.getChannelIdx() == reqChannel;
+-                     });
+-    if (channel != ipmbChannels.end())
++    for (const auto& [_, channel] : ipmbChannels)
+     {
+-        return &(*channel);
++        if (channel->getIpmbRqTargetAddresses()->count(reqChannel))
++        {
++            channel->setChannelIdx(reqChannel);
++            return &(*channel);
++        }
+     }
+ 
+     return nullptr;
+@@ -808,7 +831,7 @@ static int initializeChannels()
+     }
+     try
+     {
+-        uint8_t devIndex = 0;
++        uint8_t channelIdx = 0;
+         auto data = nlohmann::json::parse(configFile, nullptr);
+         for (const auto& channelConfig : data["channels"])
+         {
+@@ -817,17 +840,28 @@ static int initializeChannels()
+             uint8_t bmcAddr = channelConfig["bmc-addr"];
+             uint8_t reqAddr = channelConfig["remote-addr"];
+ 
+-            ipmbChannelType type = ipmbChannelTypeMap.at(typeConfig);
++            channelIdx =
++                static_cast<uint8_t>(ipmbChannelTypeMap.at(typeConfig));
+ 
+             if (channelConfig.contains("devIndex"))
+             {
+-                devIndex = channelConfig["devIndex"];
++                channelIdx |= static_cast<uint8_t>(channelConfig["devIndex"])
++                              << 2;
++            }
++
++            auto it = ipmbChannels.find(typeConfig + targetPath);
++            if (it != ipmbChannels.end())
++            {
++                IpmbChannel& ipmbChannel = *(it->second);
++                ipmbChannel.setIpmbRqTargetAddresses(channelIdx, reqAddr);
++                continue;
+             }
+ 
+             auto channel = ipmbChannels.emplace(
+-                ipmbChannels.end(), io, bmcAddr, reqAddr,
+-                ((devIndex << 2) | static_cast<uint8_t>(type)), commandFilter);
+-            if (channel->ipmbChannelInit(targetPath.c_str()) < 0)
++                typeConfig + targetPath,
++                std::make_unique<IpmbChannel>(io, bmcAddr, reqAddr, channelIdx,
++                                              commandFilter));
++            if (channel.first->second->ipmbChannelInit(targetPath.c_str()) < 0)
+             {
+                 phosphor::logging::log<phosphor::logging::level::ERR>(
+                     "initializeChannels: channel initialization failed");
+diff --git a/ipmbbridged.hpp b/ipmbbridged.hpp
+index b8f708a..6339196 100644
+--- a/ipmbbridged.hpp
++++ b/ipmbbridged.hpp
+@@ -17,6 +17,7 @@
+ 
+ #include <boost/asio/io_context.hpp>
+ #include <boost/asio/steady_timer.hpp>
++#include <boost/container/flat_map.hpp>
+ #include <boost/container/flat_set.hpp>
+ #include <sdbusplus/asio/object_server.hpp>
+ #include <sdbusplus/message.hpp>
+@@ -256,6 +257,12 @@ constexpr uint8_t ipmbReqNetFnFromRespNetFn(uint8_t reqNetFn)
+     return reqNetFn & ~ipmbNetFnResponseMask;
+ }
+ 
++/**
++ * @brief Save the requested slave address, key: channelIdx, value:
++ * ipmbRqTargetAddress.
++ */
++using IpmbRqTargetAddrMap = boost::container::flat_map<uint8_t, uint8_t>;
++
+ /**
+  * @brief IpmbChannel class declaration
+  */
+@@ -281,12 +288,17 @@ class IpmbChannel
+ 
+     uint8_t getDevIndex();
+ 
+-    uint8_t getChannelIdx();
++    void setChannelIdx(uint8_t index);
+ 
+     uint8_t getBmcTargetAddress();
+ 
+     uint8_t getRqTargetAddress();
+ 
++    const std::unique_ptr<IpmbRqTargetAddrMap>&
++        getIpmbRqTargetAddresses() const;
++
++    void setIpmbRqTargetAddresses(const uint8_t index, const uint8_t reqAddr);
++
+     void addFilter(const uint8_t respNetFn, const uint8_t cmd);
+ 
+     void processI2cEvent();
+@@ -304,7 +316,7 @@ class IpmbChannel
+     int ipmbi2cTargetFd;
+ 
+     uint8_t ipmbBmcTargetAddress;
+-    uint8_t ipmbRqTargetAddress;
++    std::unique_ptr<IpmbRqTargetAddrMap> ipmbRqTargetAddresses;
+     uint8_t ipmbBusId;
+     uint8_t channelIdx;
+ 

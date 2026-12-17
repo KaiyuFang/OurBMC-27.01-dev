@@ -1,0 +1,85 @@
+From 171c146f7031899fa23b425a6b123271b15fe0b8 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:53:01 +0800
+Subject: [PATCH] rebase: 0003 I2C mux bus mapping
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ src/fru_device/fru_device.cpp | 39 ++++++++++++++++++++++++++++++-----
+ 1 file changed, 34 insertions(+), 5 deletions(-)
+
+diff --git a/src/fru_device/fru_device.cpp b/src/fru_device/fru_device.cpp
+index 37a0e02..b17fa08 100644
+--- a/src/fru_device/fru_device.cpp
++++ b/src/fru_device/fru_device.cpp
+@@ -492,7 +492,6 @@ static int getBusFRUsCallback(int file, int first, int last, int bus,
+             }
+         }
+         rootFailures = &(failedAddresses[rootBus]);
+-        foundItems = fruAddresses[rootBus];
+     }
+ 
+     constexpr int startSkipTargetAddr = 0;
+@@ -500,10 +499,6 @@ static int getBusFRUsCallback(int file, int first, int last, int bus,
+ 
+     for (int ii = first; ii <= last; ii++)
+     {
+-        if (foundItems.contains(ii))
+-        {
+-            continue;
+-        }
+         if (skipList.contains(ii))
+         {
+             continue;
+@@ -590,6 +585,13 @@ static int getBusFRUsCallback(int file, int first, int last, int bus,
+             continue;
+         }
+ 
++        if (rootBus >= 0 && fruAddresses[rootBus].contains(ii))
++        {
++            fruAddresses[rootBus].erase(ii);
++            fruAddresses[bus].insert(ii);
++            continue;
++        }
++
+         devices->emplace(ii, pair.first);
+         fruAddresses[bus].insert(ii);
+     }
+@@ -892,6 +894,33 @@ static void findI2CDevices(const std::vector<fs::path>& i2cBuses,
+                    objServer);
+ 
+         lg2::debug("Done scanning bus {BUS}", "BUS", bus);
++
++        // Move rootBus devices into the current mux bus when the mux bus
++        // scan has already claimed the same address. In getBusFRUsCallback(),
++        // duplicate rootBus addresses are erased from fruAddresses[rootBus]
++        // and inserted into fruAddresses[bus], so any remaining rootBus map
++        // entries with an address missing from fruAddresses[rootBus] belong
++        // on the mux bus.
++        if (rootBus >= 0 && !fruAddresses[bus].empty())
++        {
++            auto deviceMapPtr = busmap[rootBus];
++            if (!deviceMapPtr)
++            {
++                continue;
++            }
++            for (auto it = deviceMapPtr->begin(); it != deviceMapPtr->end();)
++            {
++                if (!fruAddresses[rootBus].contains(it->first))
++                {
++                    device->try_emplace(it->first, std::move(it->second));
++                    it = deviceMapPtr->erase(it);
++                }
++                else
++                {
++                    ++it;
++                }
++            }
++        }
+     }
+ }
+ 
+-- 
+2.43.0
+

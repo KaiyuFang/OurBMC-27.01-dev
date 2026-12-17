@@ -1,0 +1,3 @@
+INTF="/usr/share/openocd/scripts/interface.cfg"
+TARGET="/usr/share/openocd/scripts/target.cfg"
+EXTCMD="bindto 127.0.0.1"

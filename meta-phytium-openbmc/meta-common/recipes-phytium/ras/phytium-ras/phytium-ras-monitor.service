@@ -1,0 +1,9 @@
+[Unit]
+Description=phytium ras monitor
+
+[Service]
+ExecStart=/usr/bin/phytium-ras-monitor
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

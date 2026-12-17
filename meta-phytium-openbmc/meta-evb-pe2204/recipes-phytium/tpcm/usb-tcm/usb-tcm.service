@@ -1,0 +1,11 @@
+[Unit]
+Description=enable usb tcm
+After=tee-supplicant.service
+
+[Service]
+Restart=always
+ExecStartPre=/bin/bash -c '/usr/bin/usb_tcm.sh 32800000.usb2'
+ExecStart=/usr/bin/tcm_user
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,604 @@
+From 8d80518081471129792066f6d4ad89f675d3c208 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:56:24 +0800
+Subject: [PATCH] rebase: 0002 cache tables
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ include/cache.hpp        | 169 +++++++++++++++++++++++++
+ include/mdrv2.hpp        |   3 +
+ include/smbios_mdrv2.hpp |   2 +
+ src/cache.cpp            | 257 +++++++++++++++++++++++++++++++++++++++
+ src/mdrv2.cpp            |  68 ++++++++++-
+ src/meson.build          |   1 +
+ 6 files changed, 498 insertions(+), 2 deletions(-)
+ create mode 100644 include/cache.hpp
+ create mode 100644 src/cache.cpp
+
+diff --git a/include/cache.hpp b/include/cache.hpp
+new file mode 100644
+index 0000000..95d7d79
+--- /dev/null
++++ b/include/cache.hpp
+@@ -0,0 +1,169 @@
++/*
++// Copyright (c) 2023-2025, Phytium Technology Co., Ltd.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++*/
++
++#pragma once
++#include "smbios_mdrv2.hpp"
++
++#include <boost/container/flat_map.hpp>
++#include <sdbusplus/asio/object_server.hpp>
++#include <xyz/openbmc_project/Association/Definitions/server.hpp>
++
++namespace phosphor
++{
++
++namespace smbios
++{
++using association =
++    sdbusplus::xyz::openbmc_project::Association::server::Definitions;
++
++class Cache : sdbusplus::server::object_t<association>
++{
++  public:
++    Cache() = delete;
++    Cache(const Cache&) = delete;
++    Cache& operator=(const Cache&) = delete;
++    Cache(Cache&&) = default;
++    Cache& operator=(Cache&&) = default;
++
++    Cache(sdbusplus::bus_t& bus, const std::string& objPath, uint8_t* dataIn,
++          uint8_t* smbiosTableStorage,
++          sdbusplus::asio::object_server& objServer);
++    ~Cache();
++
++  private:
++    void cacheHandleAssociation(uint16_t handle);
++    void cacheSocketDesignation(const uint8_t position, const uint8_t length,
++                                uint8_t* dataIn);
++    void cacheConfiguration(uint16_t configuration);
++    void cacheMaxCacheSize(uint16_t maximumCacheSize,
++                           uint32_t maximumCacheSize2);
++    void cacheInstalledSize(uint16_t installedSize, uint32_t installedSize2);
++    void cacheSupportedSRAMType(uint16_t supportedSRAMType);
++    void cacheCurrentSRAMType(uint16_t currentSRAMType);
++    void cacheSpeed(uint8_t speed);
++    void cacheErrorCorrectionType(uint8_t errorCorrectionType);
++    void cacheSystemCacheType(uint8_t systemCacheType);
++    void cacheAssociativity(uint8_t associativity);
++
++    uint8_t* storage;
++    sdbusplus::asio::object_server& objServer;
++    std::shared_ptr<sdbusplus::asio::dbus_interface> cacheIntf;
++};
++
++struct CacheInfo
++{
++    uint8_t type;
++    uint8_t length;
++    uint16_t handle;
++    uint8_t socketDesignation;
++    uint16_t cacheConfiguration;
++    uint16_t maximumCacheSize;
++    uint16_t installedSize;
++    uint16_t supportedSRAMType;
++    uint16_t currentSRAMType;
++    uint8_t cacheSpeed;
++    uint8_t errorCorrectionType;
++    uint8_t systemCacheType;
++    uint8_t associativity;
++    uint32_t maximumCacheSize2;
++    uint32_t installedSize2;
++} __attribute__((packed));
++
++struct ProcessorInfo
++{
++    uint8_t type;
++    uint8_t length;
++    uint16_t handle;
++    uint8_t socketDesignation;
++    uint8_t processorType;
++    uint8_t family;
++    uint8_t manufacturer;
++    uint64_t id;
++    uint8_t version;
++    uint8_t voltage;
++    uint16_t exClock;
++    uint16_t maxSpeed;
++    uint16_t currSpeed;
++    uint8_t status;
++    uint8_t upgrade;
++    uint16_t l1Handle;
++    uint16_t l2Handle;
++    uint16_t l3Handle;
++    uint8_t serialNum;
++    uint8_t assetTag;
++    uint8_t partNum;
++    uint8_t coreCount;
++    uint8_t coreEnable;
++    uint8_t threadCount;
++    uint16_t characteristics;
++    uint16_t family2;
++    uint16_t coreCount2;
++    uint16_t coreEnable2;
++    uint16_t threadCount2;
++} __attribute__((packed));
++
++// Cache configuration
++constexpr uint16_t cacheLevelMask = 0x07;
++constexpr uint16_t cacheSocketedMask = 0x08;
++constexpr uint16_t cacheLocationMask = 0x60;
++constexpr uint16_t cacheStatus = 0x80;
++constexpr uint16_t cacheOperationalModeMask = 0x300;
++
++// Cache size
++constexpr uint16_t cacheGranularityPortion = 0x8000;
++constexpr uint16_t cacheSizeMask = 0x7FFF;
++constexpr uint32_t cacheSizeMask2 = 0x7FFFFFFF;
++constexpr uint16_t cacheMaxSize = 0xFFFF;
++
++const std::array<const char*, 4> CacheLocation{"Internal", "External",
++                                               "Reserved", "Unknown"};
++
++const std::array<const char*, 4> CacheOperationalMode{
++    "Write Through", "Write Back", "Varies with Memory Address", "Unknown"};
++
++const std::array<const char*, 7> SRAMType{
++    "Other",          "Unknown",     "Non-Burst",   "Burst",
++    "Pipeline Burst", "Synchronous", "Asynchronous"};
++
++const boost::container::flat_map<uint8_t, std::string> errorCorrectionTypeTable{
++    {0x01, "Other"},  {0x02, "Unknown"},        {0x03, "None"},
++    {0x04, "Parity"}, {0x05, "Single-bit ECC"}, {0x06, "Multi-bit ECC"}};
++
++const boost::container::flat_map<uint8_t, std::string> systemCacheTypeTable{
++    {0x01, "Other"},
++    {0x02, "Unknown"},
++    {0x03, "Instruction"},
++    {0x04, "Data"},
++    {0x05, "Unified"}};
++
++const boost::container::flat_map<uint8_t, std::string> associativityTable{
++    {0x01, "Other"},
++    {0x02, "Unknown"},
++    {0x03, "Direct Mapped"},
++    {0x04, "2-way Set-Associative"},
++    {0x05, "4-way Set-Associative"},
++    {0x06, "Fully Associative"},
++    {0x07, "8-way Set-Associative"},
++    {0x08, "16-way Set-Associative"},
++    {0x09, "12-way Set-Associative"},
++    {0x0A, "24-way Set-Associative"},
++    {0x0B, "32-way Set-Associative"},
++    {0x0C, "48-way Set-Associative"},
++    {0x0D, "64-way Set-Associative"},
++    {0x0E, "20-way Set-Associative"}};
++} // namespace smbios
++
++} // namespace phosphor
+diff --git a/include/mdrv2.hpp b/include/mdrv2.hpp
+index 036c86c..95b3e60 100644
+--- a/include/mdrv2.hpp
++++ b/include/mdrv2.hpp
+@@ -15,6 +15,7 @@
+ */
+ 
+ #pragma once
++#include "cache.hpp"
+ #include "cpu.hpp"
+ #include "dimm.hpp"
+ #include "firmware_inventory.hpp"
+@@ -193,10 +194,12 @@ class MDRV2 :
+     inline uint8_t smbiosValidFlag(uint8_t index);
+     void systemInfoUpdate(void);
+ 
++    std::optional<size_t> getTotalSlot(uint8_t smbiosType);
+     std::optional<size_t> getTotalSmbiosEntries(uint8_t smbiosType);
+     std::vector<std::unique_ptr<Cpu>> cpus;
+     std::vector<std::unique_ptr<Dimm>> dimms;
+     std::vector<std::unique_ptr<Pcie>> pcies;
++    std::vector<std::unique_ptr<Cache>> caches;
+ #ifdef PCIE_DEVICE_DBUS
+     std::vector<std::unique_ptr<PcieDevice>> pcieDevices;
+ #endif
+diff --git a/include/smbios_mdrv2.hpp b/include/smbios_mdrv2.hpp
+index f72b0bd..1458e72 100644
+--- a/include/smbios_mdrv2.hpp
++++ b/include/smbios_mdrv2.hpp
+@@ -176,6 +176,8 @@ static constexpr const char* pcieDeviceSuffix =
+ 
+ static constexpr const char* systemSuffix = "/chassis/motherboard/bios";
+ 
++static constexpr const char* cacheSuffix = "/chassis/motherboard/cache";
++
+ static constexpr const char* tpmSuffix = "/chassis/motherboard/tpm";
+ 
+ static constexpr const char* firmwarePath = "/xyz/openbmc_project/software";
+diff --git a/src/cache.cpp b/src/cache.cpp
+new file mode 100644
+index 0000000..759ce4f
+--- /dev/null
++++ b/src/cache.cpp
+@@ -0,0 +1,257 @@
++/*
++// Copyright (c) 2023-2025, Phytium Technology Co., Ltd.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++*/
++
++#include "cache.hpp"
++
++namespace phosphor
++{
++namespace smbios
++{
++Cache::Cache(sdbusplus::bus_t& bus, const std::string& objPath, uint8_t* dataIn,
++             uint8_t* smbiosTableStorage,
++             sdbusplus::asio::object_server& objServer) :
++    sdbusplus::server::object_t<association>(bus, objPath.c_str()),
++    storage(smbiosTableStorage), objServer(objServer),
++    cacheIntf(objServer.add_interface(
++        objPath.c_str(), "xyz.openbmc_project.Inventory.Item.Cache"))
++{
++    auto cacheInfo = reinterpret_cast<struct CacheInfo*>(dataIn);
++
++    cacheHandleAssociation(cacheInfo->handle);
++    cacheSocketDesignation(cacheInfo->socketDesignation, cacheInfo->length,
++                           dataIn);
++    cacheConfiguration(cacheInfo->cacheConfiguration);
++    cacheMaxCacheSize(cacheInfo->maximumCacheSize,
++                      cacheInfo->maximumCacheSize2);
++    cacheInstalledSize(cacheInfo->installedSize, cacheInfo->installedSize2);
++    cacheSupportedSRAMType(cacheInfo->supportedSRAMType);
++    cacheCurrentSRAMType(cacheInfo->currentSRAMType);
++    cacheSpeed(cacheInfo->cacheSpeed);
++    cacheErrorCorrectionType(cacheInfo->errorCorrectionType);
++    cacheSystemCacheType(cacheInfo->systemCacheType);
++    cacheAssociativity(cacheInfo->associativity);
++
++    cacheIntf->initialize();
++}
++
++Cache::~Cache()
++{
++    objServer.remove_interface(cacheIntf);
++}
++
++void Cache::cacheHandleAssociation(uint16_t handle)
++{
++    uint8_t* dataIn = storage;
++    int index = 0;
++
++    // Currently, only processor cache managerment is handled.
++    while (dataIn != nullptr)
++    {
++        dataIn = getSMBIOSTypePtr(dataIn, processorsType);
++        if (dataIn == nullptr)
++        {
++            break;
++        }
++
++        auto cpuInfo = reinterpret_cast<struct ProcessorInfo*>(dataIn);
++        std::string path =
++            std::string("/xyz/openbmc_project/inventory/system") + cpuSuffix +
++            std::to_string(index);
++
++        if (handle == cpuInfo->l1Handle)
++        {
++            association::associations(
++                std::vector<std::tuple<std::string, std::string, std::string>>(
++                    {{"processors", "l1_cache", path}}));
++            break;
++        }
++        if (handle == cpuInfo->l2Handle)
++        {
++            association::associations(
++                std::vector<std::tuple<std::string, std::string, std::string>>(
++                    {{"processors", "l2_cache", path}}));
++            break;
++        }
++        if (handle == cpuInfo->l3Handle)
++        {
++            association::associations(
++                std::vector<std::tuple<std::string, std::string, std::string>>(
++                    {{"processors", "l3_cache", path}}));
++            break;
++        }
++
++        dataIn = smbiosNextPtr(dataIn);
++        index++;
++    }
++}
++
++void Cache::cacheSocketDesignation(const uint8_t position, const uint8_t length,
++                                   uint8_t* dataIn)
++{
++    cacheIntf->register_property("SocketDesignation",
++                                 positionToString(position, length, dataIn));
++}
++
++void Cache::cacheConfiguration(uint16_t configuration)
++{
++    std::string cacheLevel =
++        "L" + std::to_string((configuration & cacheLevelMask) + 1) + " cache";
++    cacheIntf->register_property("CacheLevel", cacheLevel);
++
++    cacheIntf->register_property(
++        "CacheSocketed",
++        (configuration & cacheSocketedMask) ? "Socketed" : "Not Socketed");
++
++    cacheIntf->register_property(
++        "CacheLocation",
++        CacheLocation[(configuration & cacheLocationMask) >> 5]);
++
++    cacheIntf->register_property(
++        "Status", (configuration & cacheStatus) ? "Enabled" : "Disabled");
++
++    cacheIntf->register_property(
++        "OperationalMode",
++        CacheOperationalMode[(configuration & cacheOperationalModeMask) >> 8]);
++}
++
++void Cache::cacheMaxCacheSize(uint16_t maximumCacheSize,
++                              uint32_t maximumCacheSize2)
++{
++    // The default size is KB.
++    uint32_t granularity = 1;
++    uint32_t maxSizePortion = 0;
++
++    if (maximumCacheSize != cacheMaxSize)
++    {
++        if (maximumCacheSize & cacheGranularityPortion)
++        {
++            granularity = 64;
++        }
++        maxSizePortion = maximumCacheSize & cacheSizeMask;
++    }
++    else
++    {
++        granularity = 64;
++        maxSizePortion = maximumCacheSize2 & cacheSizeMask2;
++    }
++
++    cacheIntf->register_property("MaxCacheSizeInKB",
++                                 granularity * maxSizePortion);
++}
++
++void Cache::cacheInstalledSize(uint16_t installedSize, uint32_t installedSize2)
++{
++    // The default size is KB.
++    uint32_t granularity = 1;
++    uint32_t maxSizePortion = 0;
++
++    if (installedSize != cacheMaxSize)
++    {
++        if (installedSize & cacheGranularityPortion)
++        {
++            granularity = 64;
++        }
++        maxSizePortion = installedSize & cacheSizeMask;
++    }
++    else
++    {
++        granularity = 64;
++        maxSizePortion = installedSize2 & cacheSizeMask2;
++    }
++
++    cacheIntf->register_property("InstalledCacheSizeInKB",
++                                 granularity * maxSizePortion);
++}
++
++void Cache::cacheSupportedSRAMType(uint16_t supportedSRAMType)
++{
++    std::vector<const char*> supportedSRAMTypes;
++
++    for (uint16_t i = 0, index = 1; i < SRAMType.size(); i++)
++    {
++        if (supportedSRAMType & index)
++        {
++            supportedSRAMTypes.emplace_back(SRAMType[i]);
++        }
++        index <<= 1;
++    }
++
++    cacheIntf->register_property("SupportedSRAMType", supportedSRAMTypes);
++}
++
++void Cache::cacheCurrentSRAMType(uint16_t currentSRAMType)
++{
++    unsigned int i = 0;
++
++    for (uint16_t index = 1; i < SRAMType.size(); i++, index <<= 1)
++    {
++        if (currentSRAMType & index)
++        {
++            break;
++        }
++    }
++
++    cacheIntf->register_property("CurrentSRAMType", SRAMType[i]);
++}
++
++void Cache::cacheSpeed(uint8_t speed)
++{
++    std::string cacheSpeed("Unknown");
++
++    if (speed)
++    {
++        // cacheSpeed(MB/s) = 1 / (speed * 10^(-9)) * 10^6
++        cacheSpeed = std::to_string(static_cast<double>(1000.0) / speed) +
++                     "MB/s";
++    }
++    cacheIntf->register_property("Speed", cacheSpeed);
++}
++
++void Cache::cacheErrorCorrectionType(uint8_t errorCorrectionType)
++{
++    try
++    {
++        cacheIntf->register_property(
++            "ErrorCorrectionType",
++            errorCorrectionTypeTable.at(errorCorrectionType));
++    }
++    catch (...)
++    {}
++}
++
++void Cache::cacheSystemCacheType(uint8_t systemCacheType)
++{
++    try
++    {
++        cacheIntf->register_property("SystemCacheType",
++                                     systemCacheTypeTable.at(systemCacheType));
++    }
++    catch (...)
++    {}
++}
++
++void Cache::cacheAssociativity(uint8_t associativity)
++{
++    try
++    {
++        cacheIntf->register_property("Associativity",
++                                     associativityTable.at(associativity));
++    }
++    catch (...)
++    {}
++}
++} // namespace smbios
++} // namespace phosphor
+diff --git a/src/mdrv2.cpp b/src/mdrv2.cpp
+index 10d1f8b..2a2c5f3 100644
+--- a/src/mdrv2.cpp
++++ b/src/mdrv2.cpp
+@@ -512,7 +512,7 @@ void MDRV2::systemInfoUpdate()
+     lg2::info("Using Inventory anchor object for SMBIOS content {I}: {M}", "I",
+               smbiosInventoryPath, "M", motherboardPath);
+ 
+-    std::optional<size_t> num = getTotalSmbiosEntries(processorsType);
++    std::optional<size_t> num = getTotalSlot(processorsType);
+     if (!num)
+     {
+         lg2::error("get cpu total slot failed");
+@@ -542,9 +542,40 @@ void MDRV2::systemInfoUpdate()
+         }
+     }
+ 
++    caches.clear();
++    num = getTotalSlot(cacheType);
++    if (!num)
++    {
++        lg2::error("get cache total slot failed");
++        return;
++    }
++
++    uint8_t* dataIn = smbiosDir.dir[smbiosDirIndex].dataStorage;
++    for (unsigned int index = 0; index < *num; index++)
++    {
++        dataIn = getSMBIOSTypePtr(dataIn, cacheType);
++        if (dataIn == nullptr)
++        {
++            lg2::error("Error dataIn");
++            return;
++        }
++
++        std::string path =
++            smbiosInventoryPath + cacheSuffix + std::to_string(index);
++        caches.emplace_back(std::make_unique<phosphor::smbios::Cache>(
++            *bus, path, dataIn, smbiosDir.dir[smbiosDirIndex].dataStorage,
++            *objServer));
++
++        dataIn = smbiosNextPtr(dataIn);
++        if (dataIn == nullptr)
++        {
++            return;
++        }
++    }
++
+ #ifdef DIMM_DBUS
+ 
+-    num = getTotalSmbiosEntries(memoryDeviceType);
++    num = getTotalSlot(memoryDeviceType);
+     if (!num)
+     {
+         lg2::error("get dimm total slot failed");
+@@ -706,6 +737,39 @@ void MDRV2::systemInfoUpdate()
+                                       smbiosFilePath);
+ }
+ 
++std::optional<size_t> MDRV2::getTotalSlot(uint8_t smbiosType)
++{
++    uint8_t* dataIn = smbiosDir.dir[smbiosDirIndex].dataStorage;
++    size_t num = 0;
++
++    if (dataIn == nullptr)
++    {
++        lg2::error("Failed to get total slot - no storage data");
++        return std::nullopt;
++    }
++
++    while (1)
++    {
++        dataIn = getSMBIOSTypePtr(dataIn, smbiosType);
++        if (dataIn == nullptr)
++        {
++            break;
++        }
++        num++;
++        dataIn = smbiosNextPtr(dataIn);
++        if (dataIn == nullptr)
++        {
++            break;
++        }
++        if (num >= limitEntryLen)
++        {
++            break;
++        }
++    }
++
++    return num;
++}
++
+ std::optional<size_t> MDRV2::getTotalSmbiosEntries(uint8_t smbiosType)
+ {
+     uint8_t* dataIn = smbiosDir.dir[smbiosDirIndex].dataStorage;
+diff --git a/src/meson.build b/src/meson.build
+index d311900..a4ee370 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -48,6 +48,7 @@ executable(
+     'dimm.cpp',
+     'system.cpp',
+     'pcieslot.cpp',
++    'cache.cpp',
+     'tpm.cpp',
+     'firmware_inventory.cpp',
+     pcie_device_src,
+-- 
+2.43.0
+

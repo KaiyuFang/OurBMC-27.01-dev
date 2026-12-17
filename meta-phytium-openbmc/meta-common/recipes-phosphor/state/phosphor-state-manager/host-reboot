@@ -1,0 +1,43 @@
+#!/bin/bash -e
+# A script which is called in a host-reboot path to check the host reboot count
+# and either initiate the host firmware boot, or move it to the quiesce state
+# (if the reboot count has been reached)
+
+# This script has a single required parameter, the instance number of the
+# host that is being rebooted (or quiesced)
+
+set -euo pipefail
+
+# host instance id is input parameter to function
+function host_quiesce()
+{
+    systemctl start obmc-host-quiesce@"$1".target
+}
+
+# host instance id is input parameter to function
+function host_reboot()
+{
+    systemctl start obmc-host-start@"$1".target
+}
+
+get_dbus_property()
+{
+    echo "$(busctl get-property $1 $2 $3 $4 | cut -d " " -f2)"
+}
+
+time=1
+count=120
+host_instance=$1
+
+until [ $count -eq 0 ]
+do
+    if [ "0" == "$(get_dbus_property org.openbmc.control.Power \
+        /org/openbmc/control/power0 org.openbmc.control.Power pgood)" ]
+    then
+        sleep $time
+        host_reboot "$host_instance"
+        exit 0;
+    fi
+    sleep $time
+    count=$((${count}-${time}))
+done

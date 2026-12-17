@@ -1,0 +1,315 @@
+From ee9d44a28d45687c45ea7c5ab0caca33d700e3d4 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:47:31 +0800
+Subject: [PATCH] rebase: 0007 mctp power state binding
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ src/mctp/MCTPDeviceRepository.hpp |  10 +++
+ src/mctp/MCTPEndpoint.cpp         |  31 ++++++++-
+ src/mctp/MCTPEndpoint.hpp         |  12 +++-
+ src/mctp/MCTPReactor.cpp          | 107 ++++++++++++++++++++++++++++++
+ src/mctp/MCTPReactor.hpp          |   6 ++
+ src/mctp/MCTPReactorMain.cpp      |   6 ++
+ 6 files changed, 169 insertions(+), 3 deletions(-)
+
+diff --git a/src/mctp/MCTPDeviceRepository.hpp b/src/mctp/MCTPDeviceRepository.hpp
+index 97cafc4..c6a411b 100644
+--- a/src/mctp/MCTPDeviceRepository.hpp
++++ b/src/mctp/MCTPDeviceRepository.hpp
+@@ -92,4 +92,14 @@ class MCTPDeviceRepository
+     {
+         return devices.end();
+     }
++
++    auto begin() const
++    {
++        return devices.begin();
++    }
++
++    auto end() const
++    {
++        return devices.end();
++    }
+ };
+diff --git a/src/mctp/MCTPEndpoint.cpp b/src/mctp/MCTPEndpoint.cpp
+index ba8a4cf..a1150eb 100644
+--- a/src/mctp/MCTPEndpoint.cpp
++++ b/src/mctp/MCTPEndpoint.cpp
+@@ -459,9 +459,38 @@ std::shared_ptr<I2CMCTPDDevice> I2CMCTPDDevice::from(
+         throw std::invalid_argument("Bad bus index");
+     }
+ 
++    std::optional<PowerState> powerStateBinding = std::nullopt;
++    auto mPowerState = iface.find("PowerState");
++    if (mPowerState != iface.end())
++    {
++        auto powerStateStr =
++            std::visit(VariantToStringVisitor(), mPowerState->second);
++        if (powerStateStr == "on")
++        {
++            powerStateBinding = PowerState::on;
++        }
++        else if (powerStateStr == "biosPost")
++        {
++            powerStateBinding = PowerState::biosPost;
++        }
++        else if (powerStateStr == "always")
++        {
++            powerStateBinding = PowerState::always;
++        }
++        else if (powerStateStr == "chassisOn")
++        {
++            powerStateBinding = PowerState::chassisOn;
++        }
++        else
++        {
++            throw std::invalid_argument("Invalid PowerState value");
++        }
++    }
++
+     try
+     {
+-        return std::make_shared<I2CMCTPDDevice>(connection, bus, address);
++        return std::make_shared<I2CMCTPDDevice>(connection, bus, address,
++                                                powerStateBinding);
+     }
+     catch (const MCTPException& ex)
+     {
+diff --git a/src/mctp/MCTPEndpoint.hpp b/src/mctp/MCTPEndpoint.hpp
+index ab62bde..c728524 100644
+--- a/src/mctp/MCTPEndpoint.hpp
++++ b/src/mctp/MCTPEndpoint.hpp
+@@ -323,15 +323,23 @@ class I2CMCTPDDevice : public MCTPDDevice
+     I2CMCTPDDevice() = delete;
+     I2CMCTPDDevice(
+         const std::shared_ptr<sdbusplus::asio::connection>& connection, int bus,
+-        uint8_t physaddr) :
+-        MCTPDDevice(connection, interfaceFromBus(bus), {physaddr})
++        uint8_t physaddr,
++        std::optional<PowerState> initialPowerStateBinding = std::nullopt) :
++        MCTPDDevice(connection, interfaceFromBus(bus), {physaddr}),
++        powerStateBinding(initialPowerStateBinding)
+     {}
+     ~I2CMCTPDDevice() override = default;
+ 
++    std::optional<PowerState> getPowerStateBinding() const
++    {
++        return powerStateBinding;
++    }
++
+   private:
+     static constexpr const char* configType = "MCTPI2CTarget";
+ 
+     static std::string interfaceFromBus(int bus);
++    std::optional<PowerState> powerStateBinding;
+ };
+ 
+ class I3CMCTPDDevice : public MCTPDDevice
+diff --git a/src/mctp/MCTPReactor.cpp b/src/mctp/MCTPReactor.cpp
+index 9548d53..0ad1fde 100644
+--- a/src/mctp/MCTPReactor.cpp
++++ b/src/mctp/MCTPReactor.cpp
+@@ -18,6 +18,30 @@
+ 
+ PHOSPHOR_LOG2_USING;
+ 
++// Returns whether a device should be active for the given power state.
++bool shouldActivate(PowerState binding, PowerState state, bool active)
++{
++    return binding == PowerState::always || (active && binding == state);
++}
++
++// Returns whether the current power state is active for the binding.
++bool isActive(PowerState binding)
++{
++    switch (binding)
++    {
++        case PowerState::always:
++            return true;
++        case PowerState::on:
++            return isPowerOn();
++        case PowerState::biosPost:
++            return hasBiosPost();
++        case PowerState::chassisOn:
++            return isChassisOn();
++        default:
++            return false;
++    }
++}
++
+ void MCTPReactor::untrackEndpoint(const std::shared_ptr<MCTPEndpoint>& ep)
+ {
+     server.disassociate(MCTPDEndpoint::path(ep));
+@@ -131,6 +155,14 @@ void MCTPReactor::trackEndpoint(const std::shared_ptr<MCTPEndpoint>& ep)
+ 
+ void MCTPReactor::setupEndpoint(const std::shared_ptr<MCTPDevice>& dev)
+ {
++    if (powerDisabled.contains(dev))
++    {
++        debug(
++            "Skipping setup for power-disabled MCTP device at [ {MCTP_DEVICE} ]",
++            "MCTP_DEVICE", dev->describe());
++        return;
++    }
++
+     debug(
+         "Attempting to setup up MCTP endpoint for device at [ {MCTP_DEVICE} ]",
+         "MCTP_DEVICE", dev->describe());
+@@ -202,6 +234,13 @@ void MCTPReactor::tick()
+ {
+     for (const auto& entry : devices)
+     {
++        if (powerDisabled.contains(entry.second))
++        {
++            debug(
++                "Skipping setup for power-disabled MCTP device during tick at [ {MCTP_DEVICE} ]",
++                "MCTP_DEVICE", entry.second->describe());
++            continue;
++        }
+         switch (states[entry.second->id()])
+         {
+             case MCTPDeviceState::Unmanaged:
+@@ -227,6 +266,52 @@ void MCTPReactor::tick()
+     }
+ }
+ 
++void MCTPReactor::updatePowerState(PowerState state, bool active)
++{
++    debug("Updating power state: {POWER_STATE} = {ACTIVE}", "POWER_STATE",
++          static_cast<int>(state), "ACTIVE", active);
++
++    for (const auto& [path, device] : devices)
++    {
++        auto i2cDevice = std::dynamic_pointer_cast<I2CMCTPDDevice>(device);
++        if (!i2cDevice)
++        {
++            continue;
++        }
++
++        auto binding = i2cDevice->getPowerStateBinding();
++        if (!binding)
++        {
++            // No binding, always active
++            continue;
++        }
++
++        bool deviceShouldBeActive = shouldActivate(*binding, state, active);
++        bool isCurrentlyDisabled = powerDisabled.contains(device);
++
++        if (deviceShouldBeActive && isCurrentlyDisabled)
++        {
++            // Enable device
++            debug("Enabling MCTP device due to power state: {MCTP_DEVICE}",
++                  "MCTP_DEVICE", device->describe());
++            powerDisabled.erase(device);
++            if (states[device->id()] == MCTPDeviceState::Unassigned ||
++                states[device->id()] == MCTPDeviceState::Lost)
++            {
++                tick();
++            }
++        }
++        else if (!deviceShouldBeActive && !isCurrentlyDisabled)
++        {
++            // Disable device
++            debug("Disabling MCTP device due to power state: {MCTP_DEVICE}",
++                  "MCTP_DEVICE", device->describe());
++            powerDisabled.insert(device);
++            device->remove();
++        }
++    }
++}
++
+ void MCTPReactor::manageMCTPDevice(const std::string& path,
+                                    const std::shared_ptr<MCTPDevice>& device)
+ {
+@@ -251,6 +336,26 @@ void MCTPReactor::manageMCTPDevice(const std::string& path,
+     {
+         case MCTPDeviceState::Unmanaged:
+             devices.add(path, device);
++
++            // Check if device should be disabled due to power state
++            {
++                auto i2cDevice =
++                    std::dynamic_pointer_cast<I2CMCTPDDevice>(device);
++                if (i2cDevice && i2cDevice->getPowerStateBinding())
++                {
++                    auto binding = *i2cDevice->getPowerStateBinding();
++                    if (!isActive(binding))
++                    {
++                        debug(
++                            "MCTP device disabled due to power state: {MCTP_DEVICE}",
++                            "MCTP_DEVICE", device->describe());
++                        powerDisabled.insert(device);
++                        next(device, MCTPDeviceState::Assigning);
++                        break;
++                    }
++                }
++            }
++
+             next(device, MCTPDeviceState::Assigning);
+             setupEndpoint(device);
+             break;
+@@ -308,6 +413,8 @@ void MCTPReactor::unmanageMCTPDevice(const sdbusplus::object_path& path)
+     debug("MCTP device inventory removed at '{INVENTORY_PATH}'",
+           "INVENTORY_PATH", path);
+ 
++    powerDisabled.erase(device);
++
+     switch (states[device->id()])
+     {
+         case MCTPDeviceState::Unmanaged:
+diff --git a/src/mctp/MCTPReactor.hpp b/src/mctp/MCTPReactor.hpp
+index c9f1f9f..263aab7 100644
+--- a/src/mctp/MCTPReactor.hpp
++++ b/src/mctp/MCTPReactor.hpp
+@@ -6,8 +6,10 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <map>
+ #include <memory>
+ #include <optional>
++#include <set>
+ #include <string>
+ #include <vector>
+ 
+@@ -93,6 +95,7 @@ class MCTPReactor : public std::enable_shared_from_this<MCTPReactor>
+     void manageMCTPDevice(const std::string& path,
+                           const std::shared_ptr<MCTPDevice>& device);
+     void unmanageMCTPDevice(const sdbusplus::object_path& path);
++    void updatePowerState(PowerState state, bool active);
+ 
+   private:
+     static std::optional<std::string> findSMBusInterface(int bus);
+@@ -101,6 +104,9 @@ class MCTPReactor : public std::enable_shared_from_this<MCTPReactor>
+     MCTPDeviceRepository devices;
+     std::map<std::size_t, MCTPDeviceState> states;
+ 
++    // Tracks MCTP devices that are disabled due to power state
++    std::set<std::shared_ptr<MCTPDevice>> powerDisabled;
++
+     void deferSetup(const std::shared_ptr<MCTPDevice>& dev);
+     void setupEndpoint(const std::shared_ptr<MCTPDevice>& dev);
+     void trackEndpoint(const std::shared_ptr<MCTPEndpoint>& ep);
+diff --git a/src/mctp/MCTPReactorMain.cpp b/src/mctp/MCTPReactorMain.cpp
+index 9b7f930..9b816a2 100644
+--- a/src/mctp/MCTPReactorMain.cpp
++++ b/src/mctp/MCTPReactorMain.cpp
+@@ -259,6 +259,12 @@ int main()
+         gsc->getConfiguration(types);
+     });
+ 
++    // Setup power state monitoring
++    setupPowerMatchCallback(systemBus,
++                            [reactor](PowerState state, bool active) {
++                                reactor->updatePowerState(state, active);
++                            });
++
+     io.run();
+ 
+     return EXIT_SUCCESS;
+-- 
+2.43.0
+

@@ -1,0 +1,46 @@
+[
+  {
+    "name": "cpu fan inventory",
+    "members": [
+      "/xyz/openbmc_project/inventory/system/board/TX64_SVE_2SD5R1D/CPU0_FAN",
+      "/xyz/openbmc_project/inventory/system/board/TX64_SVE_2SD5R1D/CPU1_FAN"
+    ]
+  },
+  {
+    "name": "chassis fan inventory",
+    "members": [
+     "/xyz/openbmc_project/inventory/system/board/TX64_SVE_2SD5R1D/Chassis_FAN1",
+     "/xyz/openbmc_project/inventory/system/board/TX64_SVE_2SD5R1D/Chassis_FAN2",
+     "/xyz/openbmc_project/inventory/system/board/TX64_SVE_2SD5R1D/Chassis_FAN3",
+     "/xyz/openbmc_project/inventory/system/board/TX64_SVE_2SD5R1D/Chassis_FAN4"
+    ]
+  },
+  {
+    "name": "Zone0",
+    "service": "xyz.openbmc_project.Control.Thermal",
+    "members": [
+      "/xyz/openbmc_project/control/thermal/CPU_Zone"
+    ]
+  },
+  {
+    "name": "Zone1",
+    "service": "xyz.openbmc_project.Control.Thermal",
+    "members": [
+      "/xyz/openbmc_project/control/thermal/Chassis_Zone"
+    ]
+  },
+  {
+    "name": "CPU Temp",
+    "service": "xyz.openbmc_project.VirtualSensor",
+    "members": [
+      "/xyz/openbmc_project/sensors/temperature/CPU_Temp"
+    ]
+  },
+  {
+    "name": "Board Ambient Temp",
+    "service": "xyz.openbmc_project.VirtualSensor",
+    "members": [
+      "/xyz/openbmc_project/sensors/temperature/Board_Ambient_Temp"
+    ]
+  }
+]

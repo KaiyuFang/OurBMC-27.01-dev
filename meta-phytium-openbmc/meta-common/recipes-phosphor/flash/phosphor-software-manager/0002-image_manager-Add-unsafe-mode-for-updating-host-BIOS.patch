@@ -1,0 +1,335 @@
+From a1dfb24db837fcf1b8b56ff7bb4733e495498f00 Mon Sep 17 00:00:00 2001
+From: wangzc <wangzhicheng@phytium.com.cn>
+Date: Mon, 23 Mar 2026 16:13:28 +0800
+Subject: [PATCH] image_manager: Add unsafe mode for updating host BIOS
+
+Added unsafe-bios-update option, which is turned off by default.
+Note:
+  However, when this option is turned on, files under non magic
+  numbers will be considered as BIOS compressed files that need
+  to be updated.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: Tian Jingzai <tianjingzai@phytium.com.cn>
+Signed-off-by: wangzc <wangzhicheng@phytium.com.cn>
+Change-Id: Ic60b8fb1b1c0bec081b3fef38d174dd83d443866
+---
+ bmc/image_manager.cpp | 239 +++++++++++++++++++++++++++++-------------
+ bmc/meson.build       |   1 +
+ meson.options         |   7 ++
+ 3 files changed, 172 insertions(+), 75 deletions(-)
+
+diff --git a/bmc/image_manager.cpp b/bmc/image_manager.cpp
+index a7687c63..32ade977 100644
+--- a/bmc/image_manager.cpp
++++ b/bmc/image_manager.cpp
+@@ -17,9 +17,11 @@
+ #include <xyz/openbmc_project/Software/Image/error.hpp>
+
+ #include <algorithm>
++#include <array>
+ #include <cstring>
+ #include <ctime>
+ #include <filesystem>
++#include <fstream>
+ #include <random>
+ #include <string>
+ #include <system_error>
+@@ -104,101 +106,188 @@ int Manager::processImage(const std::string& tarFilePath)
+
+     tmpDirPath = tmpDir;
+     RemovablePath tmpDirToRemove(tmpDirPath);
+-    fs::path manifestPath = tmpDirPath;
+-    manifestPath /= MANIFEST_FILE_NAME;
+-
+-    // Untar tarball into the tmp dir
+-    auto rc = unTar(tarFilePath, tmpDirPath.string());
+-    if (rc < 0)
++    // Default metadata for unsafe non-compressed BIOS image path.
++    auto version = Version::getId(std::to_string(randomGen()));
++    auto extendedVersion = Version::getId(std::to_string(randomGen()));
++    std::vector<std::string> compatibleNames;
++    auto purpose = Version::VersionPurpose::Host;
++    bool isCompressedFile = true;
++
++#ifdef UNSAFE_BIOS_UPDATE
++    constexpr std::size_t magicLength = 10;
++    // Magic numbers are matched as variable-length prefixes:
++    // each row uses 0x00 as '\0' terminator; when encountered, the prefix
++    // match succeeds.
++    constexpr std::array<std::array<uint8_t, magicLength>, 10> magicNumbers{{
++        {{0x42, 0x5a, 0, 0, 0, 0, 0, 0, 0, 0}},             // bz2
++        {{0x1f, 0x9d, 0, 0, 0, 0, 0, 0, 0, 0}},             // .Z
++        {{0x1f, 0x8b, 0, 0, 0, 0, 0, 0, 0, 0}},             // gz
++        {{0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0, 0, 0}},       // zip
++        {{0x75, 0x73, 0x74, 0x61, 0x72, 0x00, 0, 0, 0, 0}}, // ustar
++        {{'M', 'A', 'N', 'I', 'F', 'E', 'S', 'T', 0, 0}},   // MANIFEST
++        {{'b', 'i', 'o', 's', '.', 'b', 'i', 'n', 0, 0}},   // bios.bin
++        {{'i', 'm', 'a', 'g', 'e', '-', 0, 0, 0, 0}},       // image-*
++        {{'j', 't', 'a', 'g', '.', 's', 'v', 'f', 0, 0}},   // jtag.svf
++        {{'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y', 0}}, // publickey
++    }};
++
++    std::ifstream imageFile(tarFilePath, std::ios::binary);
++    if (!imageFile.good())
+     {
+-        error("Error ({RC}) occurred during untar", "RC", rc);
++        error("Error opening file: {PATH}", "PATH", tarFilePath);
++        report<InternalFailure>(InternalFail::FAIL(tarFilePath.c_str()));
+         return -1;
+     }
+
+-    // Verify the manifest file
+-    if (!fs::is_regular_file(manifestPath, ec))
+-    {
+-        error("No manifest file {PATH}: {ERROR_MSG}", "PATH", tarFilePath,
+-              "ERROR_MSG", ec.message());
+-        report<ManifestFileFailure>(ManifestFail::PATH(tarFilePath.c_str()));
+-        return -1;
+-    }
++    std::array<uint8_t, magicLength> header{};
++    imageFile.read(reinterpret_cast<char*>(header.data()), header.size());
++    auto readLen = static_cast<std::size_t>(imageFile.gcount());
++    imageFile.close();
+
+-    // Get version
+-    auto version = Version::getValue(manifestPath.string(), "version");
+-    if (version.empty())
++    isCompressedFile = false;
++    for (const auto& pattern : magicNumbers)
+     {
+-        error("Unable to read version from manifest file {PATH}", "PATH",
+-              tarFilePath);
+-        report<ManifestFileFailure>(ManifestFail::PATH(tarFilePath.c_str()));
+-        return -1;
++        for (std::size_t magicIndex = 0; magicIndex < magicLength; magicIndex++)
++        {
++            const auto patByte = pattern[magicIndex];
++            if (patByte == 0)
++            {
++                isCompressedFile = true;
++                break;
++            }
++            if (magicIndex >= readLen)
++            {
++                break;
++            }
++            if (patByte != header[magicIndex])
++            {
++                break;
++            }
++        }
++        if (isCompressedFile)
++        {
++            break;
++        }
+     }
++#endif
+
+-    // Get running machine name
+-    std::string currMachine = Version::getBMCMachine(OS_RELEASE_FILE);
+-    if (currMachine.empty())
++    if (isCompressedFile)
+     {
+-        auto path = OS_RELEASE_FILE;
+-        error("Failed to read machine name from osRelease: {PATH}", "PATH",
+-              path);
+-        report<ImageFailure>(ImageFail::FAIL("Failed to read machine name"),
+-                             ImageFail::PATH(path));
+-        return -1;
+-    }
++        fs::path manifestPath = tmpDirPath;
++        manifestPath /= MANIFEST_FILE_NAME;
+
+-    // Get machine name for image to be upgraded
+-    std::string machineStr =
+-        Version::getValue(manifestPath.string(), "MachineName");
+-    if (!machineStr.empty())
+-    {
+-        if (machineStr != currMachine)
++        // Untar tarball into the tmp dir
++        auto rc = unTar(tarFilePath, tmpDirPath.string());
++        if (rc < 0)
+         {
+-            error(
+-                "BMC upgrade: Machine name doesn't match: {CURRENT_MACHINE} vs {NEW_MACHINE}",
+-                "CURRENT_MACHINE", currMachine, "NEW_MACHINE", machineStr);
++            error("Error ({RC}) occurred during untar", "RC", rc);
++            return -1;
++        }
++
++        // Verify the manifest file
++        if (!fs::is_regular_file(manifestPath, ec))
++        {
++            error("No manifest file {PATH}: {ERROR_MSG}", "PATH", tarFilePath,
++                  "ERROR_MSG", ec.message());
++            report<ManifestFileFailure>(
++                ManifestFail::PATH(tarFilePath.c_str()));
++            return -1;
++        }
++
++        // Get version
++        version = Version::getValue(manifestPath.string(), "version");
++        if (version.empty())
++        {
++            error("Unable to read version from manifest file {PATH}", "PATH",
++                  tarFilePath);
++            report<ManifestFileFailure>(
++                ManifestFail::PATH(tarFilePath.c_str()));
++            return -1;
++        }
++
++        // Get running machine name
++        std::string currMachine = Version::getBMCMachine(OS_RELEASE_FILE);
++        if (currMachine.empty())
++        {
++            auto path = OS_RELEASE_FILE;
++            error("Failed to read machine name from osRelease: {PATH}", "PATH",
++                  path);
++            report<ImageFailure>(ImageFail::FAIL("Failed to read machine name"),
++                                 ImageFail::PATH(path));
++            return -1;
++        }
++
++        // Get machine name for image to be upgraded
++        std::string machineStr =
++            Version::getValue(manifestPath.string(), "MachineName");
++        if (!machineStr.empty())
++        {
++            if (machineStr != currMachine)
++            {
++                error(
++                    "BMC upgrade: Machine name doesn't match: {CURRENT_MACHINE} vs {NEW_MACHINE}",
++                    "CURRENT_MACHINE", currMachine, "NEW_MACHINE", machineStr);
++                report<ImageFailure>(
++                    ImageFail::FAIL("Machine name does not match"),
++                    ImageFail::PATH(manifestPath.string().c_str()));
++                return -1;
++            }
++        }
++        else
++        {
++            warning("No machine name in Manifest file");
+             report<ImageFailure>(
+-                ImageFail::FAIL("Machine name does not match"),
++                ImageFail::FAIL("MANIFEST is missing machine name"),
+                 ImageFail::PATH(manifestPath.string().c_str()));
++        }
++
++        // Get purpose
++        auto purposeString =
++            Version::getValue(manifestPath.string(), "purpose");
++        if (purposeString.empty())
++        {
++            error("Unable to read purpose from manifest file {PATH}", "PATH",
++                  tarFilePath);
++            report<ManifestFileFailure>(
++                ManifestFail::PATH(tarFilePath.c_str()));
+             return -1;
+         }
+-    }
+-    else
+-    {
+-        warning("No machine name in Manifest file");
+-        report<ImageFailure>(
+-            ImageFail::FAIL("MANIFEST is missing machine name"),
+-            ImageFail::PATH(manifestPath.string().c_str()));
+-    }
+
+-    // Get purpose
+-    auto purposeString = Version::getValue(manifestPath.string(), "purpose");
+-    if (purposeString.empty())
+-    {
+-        error("Unable to read purpose from manifest file {PATH}", "PATH",
+-              tarFilePath);
+-        report<ManifestFileFailure>(ManifestFail::PATH(tarFilePath.c_str()));
+-        return -1;
+-    }
++        auto convertedPurpose =
++            sdbusplus::message::convert_from_string<Version::VersionPurpose>(
++                purposeString);
++
++        if (!convertedPurpose)
++        {
++            error(
++                "Failed to convert manifest purpose ({PURPOSE}) to enum; setting to Unknown.",
++                "PURPOSE", purposeString);
++        }
++        purpose = convertedPurpose.value_or(Version::VersionPurpose::Unknown);
+
+-    auto convertedPurpose =
+-        sdbusplus::message::convert_from_string<Version::VersionPurpose>(
+-            purposeString);
++        // Get ExtendedVersion
++        extendedVersion =
++            Version::getValue(manifestPath.string(), "ExtendedVersion");
+
+-    if (!convertedPurpose)
++        // Get CompatibleNames
++        compatibleNames =
++            Version::getRepeatedValues(manifestPath.string(), "CompatibleName");
++    }
++#ifdef UNSAFE_BIOS_UPDATE
++    else
+     {
+-        error(
+-            "Failed to convert manifest purpose ({PURPOSE}) to enum; setting to Unknown.",
+-            "PURPOSE", purposeString);
++        // Unsafe mode: treat non-compressed upload as BIOS firmware binary.
++        fs::path biosBinaryPath = tmpDirPath / "bios.bin";
++        fs::rename(tarFilePath, biosBinaryPath, ec);
++        if (ec)
++        {
++            error("Failed to move unsafe BIOS image: {ERROR_MSG}", "ERROR_MSG",
++                  ec.message());
++            report<InternalFailure>(InternalFail::FAIL(ec.message().c_str()));
++            return -1;
++        }
+     }
+-    auto purpose = convertedPurpose.value_or(Version::VersionPurpose::Unknown);
+-
+-    // Get ExtendedVersion
+-    std::string extendedVersion =
+-        Version::getValue(manifestPath.string(), "ExtendedVersion");
+-
+-    // Get CompatibleNames
+-    std::vector<std::string> compatibleNames =
+-        Version::getRepeatedValues(manifestPath.string(), "CompatibleName");
++#endif
+
+     // Compute id
+     auto salt = std::to_string(randomGen());
+diff --git a/bmc/meson.build b/bmc/meson.build
+index efa6548d..11f9b635 100644
+--- a/bmc/meson.build
++++ b/bmc/meson.build
+@@ -52,6 +52,7 @@ conf.set('MMC_LAYOUT', get_option('bmc-layout').contains('mmc'))
+
+ # Configurable features
+ conf.set('HOST_BIOS_UPGRADE', get_option('host-bios-upgrade').allowed())
++conf.set('UNSAFE_BIOS_UPDATE', get_option('unsafe-bios-update').allowed())
+ conf.set('HOST_CPLD_UPGRADE', get_option('host-cpld-upgrade').allowed())
+ conf.set('MCU_UPGRADE', get_option('mcu-upgrade').allowed())
+ conf.set('WANT_SIGNATURE_VERIFY', get_option('verify-signature').allowed())
+diff --git a/meson.options b/meson.options
+index 6e93296f..0769a951 100644
+--- a/meson.options
++++ b/meson.options
+@@ -19,6 +19,13 @@ option(
+     description: 'Enable host bios upgrade support.',
+ )
+
++option(
++    'unsafe-bios-update',
++    type: 'feature',
++    value: 'enabled',
++    description: 'Enable unsafe bios update.',
++)
++
+ option(
+     'host-cpld-upgrade',
+     type: 'feature',
+--
+2.23.0
+

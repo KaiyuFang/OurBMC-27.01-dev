@@ -1,0 +1,14 @@
+[Unit]
+Description=Start Soft Off for Host%i
+Wants=obmc-power-stop@%i.target
+Before=obmc-power-stop@%i.target
+Wants=obmc-power-stop-pre@%i.target
+After=obmc-power-stop-pre@%i.target
+Wants=mapper-wait@-xyz-openbmc_project-gpio-BMC_PORTB_CPU.service
+After=mapper-wait@-xyz-openbmc_project-gpio-BMC_PORTB_CPU.service
+Conflicts=obmc-chassis-poweron@%i.target
+
+[Service]
+RemainAfterExit=no
+ExecStart=/bin/sh -c "gpioutil set BMC_PORTB_CPU 0 && sleep 1 && gpioutil set BMC_PORTB_CPU 1"
+SyslogIdentifier=obmc-softoff

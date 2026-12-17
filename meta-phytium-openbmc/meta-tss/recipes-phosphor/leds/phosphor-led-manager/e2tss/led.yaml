@@ -1,0 +1,64 @@
+bmc_booted:
+power_on:
+warning_fault:
+    fault:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+critical_fault:
+    fault:
+        Action: "Blink"
+        DutyOn: 50
+        Period: 1000
+        Priority: "On"
+
+enclosure_identify:
+    identify:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+fan_fault0:
+    fan_fault_led0:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+fan_fault1:
+    fan_fault_led1:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+fan_fault2:
+    fan_fault_led2:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+fan_fault3:
+    fan_fault_led3:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+fan_fault4:
+    fan_fault_led4:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"
+
+fan_fault5:
+    fan_fault_led5:
+        Action: "On"
+        DutyOn: 50
+        Period: 0
+        Priority: "On"

@@ -1,0 +1,9 @@
+[Unit]
+Description=Power%i Host Off
+After=multi-user.target
+Conflicts=obmc-host-start@%i.target
+Conflicts=obmc-host-warm-reboot@%i.target
+Conflicts=obmc-host-reboot@%i.target
+Conflicts=phosphor-reboot-host@%i.service
+OnFailure=obmc-chassis-poweroff@%i.target
+OnFailureJobMode=fail

@@ -1,0 +1,193 @@
+From 92c77928409ca24e7241d721161679fad03eca93 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:56:55 +0800
+Subject: [PATCH] rebase: 0003 firmware_inventory type 45
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ include/firmware_inventory.hpp | 45 +++++++++++++++++++++++++++++++---
+ src/firmware_inventory.cpp     | 38 ++++++++++++++++++++++++++++
+ src/mdrv2.cpp                  |  3 ++-
+ 3 files changed, 81 insertions(+), 5 deletions(-)
+
+diff --git a/include/firmware_inventory.hpp b/include/firmware_inventory.hpp
+index 4debe32..1bc7b41 100644
+--- a/include/firmware_inventory.hpp
++++ b/include/firmware_inventory.hpp
+@@ -2,11 +2,15 @@
+ #include "smbios_mdrv2.hpp"
+ 
+ #include <sdbusplus/asio/connection.hpp>
++#include <sdbusplus/asio/object_server.hpp>
++#include <sdbusplus/server.hpp>
+ #include <xyz/openbmc_project/Inventory/Item/server.hpp>
+ #include <xyz/openbmc_project/Software/Asset/server.hpp>
+ #include <xyz/openbmc_project/Software/ExtendedVersion/server.hpp>
+ #include <xyz/openbmc_project/Software/Version/server.hpp>
+ 
++#include <boost/container/flat_map.hpp>
++
+ #include <vector>
+ 
+ namespace phosphor
+@@ -26,28 +30,54 @@ using softwareVersion =
+ using softwareExtendedVersion =
+     sdbusplus::server::xyz::openbmc_project::software::ExtendedVersion;
+ 
++constexpr uint8_t maxHandlesCount = 4;
++
++const boost::container::flat_map<uint8_t, std::string> FirmwareInventoryState{
++    {0x01, "Other"},        {0x02, "Unknown"},
++    {0x03, "Disabled"},     {0x04, "Enabled"},
++    {0x05, "Absent"},       {0x06, "StandbyOffline"},
++    {0x07, "StandbySpare"}, {0x08, "UnavailableOffline"}};
++
+ class FirmwareInventory :
+     sdbusplus::server::object_t<softwareAsset, item, softwareVersion,
+                                 softwareExtendedVersion>
+ {
+   public:
+     FirmwareInventory() = delete;
+-    ~FirmwareInventory() = default;
+     FirmwareInventory(const FirmwareInventory&) = delete;
+     FirmwareInventory& operator=(const FirmwareInventory&) = delete;
+     FirmwareInventory(FirmwareInventory&&) = delete;
+     FirmwareInventory& operator=(FirmwareInventory&&) = delete;
+ 
+     FirmwareInventory(sdbusplus::bus_t& bus, const std::string& objPath,
+-                      const uint8_t index, uint8_t* smbiosTableStorage) :
++                      const uint8_t index, uint8_t* smbiosTableStorage,
++                      sdbusplus::asio::object_server& objServer) :
+         sdbusplus::server::object_t<softwareAsset, item, softwareVersion,
+                                     softwareExtendedVersion>(bus,
+                                                              objPath.c_str()),
+-        firmwareInventoryIndex(index)
++        firmwareInventoryIndex(index), objServer(objServer)
+     {
++        firmwareInventoryIntf = objServer.add_interface(
++            objPath, "xyz.openbmc_project.Inventory.Item.FirmwareInventory");
++        firmwareInventoryIntf->register_property("Characteristics", uint16_t{});
++        firmwareInventoryIntf->register_property("State", std::string{});
++        firmwareInventoryIntf->register_property("SizeInByte", uint64_t{});
++        // Pre-register association handle properties up to maxHandlesCount
++        for (uint8_t i = 0; i < maxHandlesCount; ++i)
++        {
++            firmwareInventoryIntf->register_property(
++                std::string("AssociationHandle") + std::to_string(i),
++                uint16_t{});
++        }
++        firmwareInventoryIntf->initialize();
+         firmwareInfoUpdate(smbiosTableStorage);
+     }
+ 
++    ~FirmwareInventory()
++    {
++        objServer.remove_interface(firmwareInventoryIntf);
++    }
++
+     void firmwareInfoUpdate(uint8_t* smbiosTableStorage);
+ 
+     static std::string checkAndCreateFirmwarePath(
+@@ -57,6 +87,9 @@ class FirmwareInventory :
+   private:
+     int firmwareInventoryIndex;
+ 
++    sdbusplus::asio::object_server& objServer;
++    std::shared_ptr<sdbusplus::asio::dbus_interface> firmwareInventoryIntf;
++
+     struct FirmwareInfo
+     {
+         uint8_t type;
+@@ -74,7 +107,7 @@ class FirmwareInventory :
+         uint16_t characteristics;
+         uint8_t state;
+         uint8_t numOfAssociatedComponents;
+-        uint16_t associatedComponentHandles[1];
++        uint16_t associatedComponentHandles[maxHandlesCount];
+     } __attribute__((packed));
+ 
+     void firmwareId(const uint8_t positionNum, const uint8_t structLen,
+@@ -87,6 +120,10 @@ class FirmwareInventory :
+                               const uint8_t structLen, uint8_t* dataIn);
+     void firmwareComponentName(const uint8_t positionNum,
+                                const uint8_t structLen, uint8_t* dataIn);
++    void imageSize(uint64_t size);
++    void characteristics(uint16_t characteristics);
++    void state(uint8_t state);
++    void associatedHandle(uint8_t number, uint16_t handle);
+     static bool getFirmwareInventoryData(uint8_t*& dataIn, int inventoryIndex);
+ };
+ } // namespace smbios
+diff --git a/src/firmware_inventory.cpp b/src/firmware_inventory.cpp
+index a55a517..8c4ae06 100644
+--- a/src/firmware_inventory.cpp
++++ b/src/firmware_inventory.cpp
+@@ -87,6 +87,15 @@ void FirmwareInventory::firmwareInfoUpdate(uint8_t* smbiosTableStorage)
+                         dataIn);
+     firmwareManufacturer(firmwareInfo->manufacturer, firmwareInfo->length,
+                          dataIn);
++    imageSize(firmwareInfo->imageSize);
++    characteristics(firmwareInfo->characteristics);
++    state(firmwareInfo->state);
++    for (uint8_t i = 0; i < firmwareInfo->numOfAssociatedComponents &&
++                        i < maxHandlesCount;
++         ++i)
++    {
++        associatedHandle(i, firmwareInfo->associatedComponentHandles[i]);
++    }
+     present(true);
+     purpose(softwareVersion::VersionPurpose::Other);
+ }
+@@ -209,5 +218,34 @@ void FirmwareInventory::firmwareManufacturer(
+     std::string result = positionToString(positionNum, structLen, dataIn);
+     manufacturer(result);
+ }
++
++void FirmwareInventory::imageSize(uint64_t size)
++{
++    firmwareInventoryIntf->set_property("SizeInByte", size);
++}
++
++void FirmwareInventory::characteristics(uint16_t characteristics)
++{
++    firmwareInventoryIntf->set_property("Characteristics", characteristics);
++}
++
++void FirmwareInventory::state(uint8_t state)
++{
++    auto it = FirmwareInventoryState.find(state);
++    std::string stateStr =
++        (it != FirmwareInventoryState.end()) ? it->second : "Unknown";
++    firmwareInventoryIntf->set_property("State", stateStr);
++}
++
++void FirmwareInventory::associatedHandle(uint8_t number, uint16_t handle)
++{
++    lg2::info("Associated handle {NUM}: {HANDLE}", "NUM", number, "HANDLE",
++              handle);
++    if (number < maxHandlesCount)
++    {
++        firmwareInventoryIntf->set_property(
++            std::string("AssociationHandle") + std::to_string(number), handle);
++    }
++}
+ } // namespace smbios
+ } // namespace phosphor
+diff --git a/src/mdrv2.cpp b/src/mdrv2.cpp
+index 2a2c5f3..de54711 100644
+--- a/src/mdrv2.cpp
++++ b/src/mdrv2.cpp
+@@ -726,7 +726,8 @@ void MDRV2::systemInfoUpdate()
+         }
+         firmwareCollection.emplace_back(
+             std::make_unique<phosphor::smbios::FirmwareInventory>(
+-                *bus, path, index, smbiosDir.dir[smbiosDirIndex].dataStorage));
++                *bus, path, index, smbiosDir.dir[smbiosDirIndex].dataStorage,
++                *objServer));
+     }
+ 
+ #endif
+-- 
+2.43.0
+

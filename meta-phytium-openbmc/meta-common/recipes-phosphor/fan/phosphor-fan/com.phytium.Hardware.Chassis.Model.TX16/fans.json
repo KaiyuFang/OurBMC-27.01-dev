@@ -1,0 +1,37 @@
+[
+    {
+        "name": "CPU0_FAN",
+        "zone": "CPU_Zone",
+        "sensors": ["CPU0_PWM"],
+        "target_interface": "xyz.openbmc_project.Control.FanPwm",
+        "target_path": "/xyz/openbmc_project/control/fanpwm/"
+    },
+    {
+        "name": "Chassis_FAN1",
+        "zone": "Chassis_Zone",
+        "sensors": ["Chassis_PWM1"],
+        "target_interface": "xyz.openbmc_project.Control.FanPwm",
+        "target_path": "/xyz/openbmc_project/control/fanpwm/"
+    },
+    {
+        "name": "Chassis_FAN2",
+        "zone": "Chassis_Zone",
+        "sensors": ["Chassis_PWM2"],
+        "target_interface": "xyz.openbmc_project.Control.FanPwm",
+        "target_path": "/xyz/openbmc_project/control/fanpwm/"
+    },
+    {
+        "name": "Chassis_FAN3",
+        "zone": "Chassis_Zone",
+        "sensors": ["Chassis_PWM3"],
+        "target_interface": "xyz.openbmc_project.Control.FanPwm",
+        "target_path": "/xyz/openbmc_project/control/fanpwm/"
+    },
+    {
+        "name": "Chassis_FAN4",
+        "zone": "Chassis_Zone",
+        "sensors": ["Chassis_PWM4"],
+        "target_interface": "xyz.openbmc_project.Control.FanPwm",
+        "target_path": "/xyz/openbmc_project/control/fanpwm/"
+    }
+]

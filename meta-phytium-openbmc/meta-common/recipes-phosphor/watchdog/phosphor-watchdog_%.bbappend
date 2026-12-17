@@ -1,0 +1,6 @@
+FILESEXTRAPATHS:append := "${THISDIR}/${PN}:"
+
+SYSTEMD_SERVICE:${PN}:remove = "${ENABLE_WATCHDOG_TMPL}"
+
+SYSTEMD_LINK:${PN}:remove = "${@compose_list(d, 'ENABLE_WATCHDOG_FMT', 'OBMC_HOST_INSTANCES')}"
+

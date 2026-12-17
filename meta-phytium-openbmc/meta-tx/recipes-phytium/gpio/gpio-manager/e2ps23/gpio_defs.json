@@ -1,0 +1,120 @@
+{
+    "power_config": {
+        "power_good_in": "PWRGD",
+        "power_up_outs": [
+            {"Name": "BMC_PWRBTN_N", "Power": "both", "LevelTriggered": false}
+        ],
+        "reset_outs": [
+        ]
+    },
+    "gpio_monitor": {
+        "PWRGD": {
+            "Monitor": "both",
+            "Target": "power-good-event@.service"
+        }
+    },
+    "gpio_manager": [
+        "USB_SWITCH",
+        "BMC_RESET_N",
+        "RTC_SELECT_N",
+        "CPLD_THERMTRIP_BMC",
+        "CPU1_SPI_SELECT",
+        "BMC_SOL_SELECT0",
+        "BMC_SOL_SELECT1",
+        "CPU_JTAG_SELECT",
+        "BMC_SPEAKER",
+        "BMC_PORTB_CPU"
+    ],
+    "gpio_definitions": [
+        {
+            "Name": "CPLD_THERMTRIP_BMC",
+            "Chip": 4,
+            "Line": 4,
+            "Direction": "in",
+            "Polarity": false,
+            "DelayTime": 1000
+        },
+        {
+            "Name": "PWRGD",
+            "Chip": 2,
+            "Line": 10,
+            "Direction": "in",
+            "Polarity": false
+        },
+        {
+            "Name": "BMC_RESET_N",
+            "Chip": 3,
+            "Line": 12,
+            "Direction": "out",
+            "Polarity": false,
+            "DefaultValue": 1
+        },
+        {
+            "Name": "BMC_PWRBTN_N",
+            "Chip": 4,
+            "Line": 1,
+            "Direction": "out",
+            "Polarity": false,
+            "DelayTime": 1000,
+            "DefaultValue": 1
+        },
+        {
+            "Name": "RTC_SELECT_N",
+            "Chip": 1,
+            "Line": 7,
+            "Direction": "out",
+            "Polarity": false
+        },
+        {
+            "Name": "CPU1_SPI_SELECT",
+            "Chip": 1,
+            "Line": 14,
+            "Direction": "out",
+            "Polarity": false
+        },
+        {
+            "Name": "BMC_SOL_SELECT0",
+            "Chip": 1,
+            "Line": 0,
+            "Direction": "out",
+            "Polarity": false
+        },
+        {
+            "Name": "BMC_SOL_SELECT1",
+            "Chip": 1,
+            "Line": 12,
+            "Direction": "out",
+            "Polarity": false
+        },
+        {
+            "Name": "CPU_JTAG_SELECT",
+            "Chip": 0,
+            "Line": 12,
+            "Direction": "out",
+            "Polarity": false
+        },
+        {
+            "Name": "BMC_SPEAKER",
+            "Chip": 4,
+            "Line": 5,
+            "Direction": "out",
+            "Polarity": false
+        },
+        {
+            "Name": "BMC_PORTB_CPU",
+            "Chip": 4,
+            "Line": 2,
+            "Direction": "out",
+            "Polarity": false,
+            "DefaultValue": 1
+        },
+        {
+            "Name": "USB_SWITCH",
+            "Chip": 2,
+            "Line": 8,
+            "Direction": "out",
+            "Polarity": false,
+            "DefaultValue": 0
+        }
+    ]
+}

@@ -1,0 +1,7 @@
+[Match]
+Name=usb0
+[Address]
+Address=192.168.1.100/24
+[Network]
+LinkLocalAddressing=no
+IPv6AcceptRA=no

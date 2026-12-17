@@ -1,0 +1,34 @@
+description: >
+    Implement to provide alternative thermal control modes of a system that can
+    be enabled, overriding the system defaults.
+
+    Control.ThermalMode.Supported is read only.
+        Implementation of this interface populates the list of supported modes.
+    Control.ThermalMode.Current is read/write.
+        Implementation specific mode for the thermal control application
+        to run in.
+
+properties:
+    - name: Supported
+      type: array[string]
+      flags:
+          - readonly
+      description: >
+          An implementation specific list of supported modes that the thermal
+          control application can be configured to provide for a platform.
+    - name: Current
+      type: string
+      default: "Default"
+      description: >
+          The current mode the thermal control application should execute in
+          selected from the supported modes provided.
+    - name: Target
+      type: uint64
+      default: 255
+      description: >
+          The fan zone pwm target value. 0 - 255
+    - name: Enabled
+      type: boolean
+      default: false
+      description: >
+          Manual mode enabled / disabled.

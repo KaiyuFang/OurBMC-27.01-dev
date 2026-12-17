@@ -1,0 +1,46 @@
+#!/bin/bash
+
+trap 'echo "last-state-update: received stop"; exit 0' SIGTERM SIGINT
+
+LAST_STATE_ON_DIR="/var/lib/phosphor-state-manager"
+LAST_STATE_ON_FILE="/var/lib/phosphor-state-manager/LastStateOn"
+LAST_STATE_UPDATE_DELAY=10
+
+#ac_good initialization for error handling
+#0 - AC lost; 1 - AC good
+ac_good=0
+
+#PSU_STATUS_INPUT initialization to avoid i2c failure(ex: No PMBUS)
+#0xFF - AC lost
+PSU0_STATUS_INPUT=0xFF
+PSU1_STATUS_INPUT=0xFF
+
+PSU0_STATUS_INPUT=$(i2cget -f -y -a 0 0x58 0x7c w 2>/dev/null || echo 0xFF)
+PSU1_STATUS_INPUT=$(i2cget -f -y -a 0 0x59 0x7c w 2>/dev/null || echo 0xFF)
+
+# mask 0x18 bits to get AC status report from PSU
+psu0_in=$(( PSU0_STATUS_INPUT & 0x18 ))
+psu1_in=$(( PSU1_STATUS_INPUT & 0x18 ))
+
+if [ "$psu0_in" -eq 0 ] || [ "$psu1_in" -eq 0 ]; then
+    #either PSU report AC good, set ac_good to 1
+    ac_good=1
+fi
+
+#$1: 0 - power off event; 1 - power on event
+if [ "$1" -eq 0 ]; then
+    if [ "$ac_good" -ne 1 ]; then
+        #AC lost or no PMBUS, delay to ensure last state updated
+        sleep "$LAST_STATE_UPDATE_DELAY"
+    fi
+    rm -f "$LAST_STATE_ON_FILE"
+    echo "Power off event handled, LastStateOn flag removed."
+elif [ "$1" -eq 1 ]; then
+    mkdir -p "$LAST_STATE_ON_DIR"
+    if [ "$ac_good" -ne 1 ]; then
+        #AC lost or no PMBUS, delay to ensure last state updated
+        sleep "$LAST_STATE_UPDATE_DELAY"
+    fi
+    : > "$LAST_STATE_ON_FILE"
+    echo "Power on event handled, LastStateOn flag created."
+fi

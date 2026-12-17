@@ -1,0 +1,14 @@
+[Unit]
+Description=Start host%i running after BMC reset
+After=obmc-host-reset-running@%i.target
+Requires=obmc-host-reset-running@%i.target
+After=phosphor-reset-chassis-running@%i.service
+ConditionPathExists=/run/openbmc/host@%i-on
+
+[Service]
+RemainAfterExit=no
+ExecStart=/bin/systemctl start obmc-host-startmin@%i.target
+
+
+[Install]
+WantedBy=obmc-host-reset@%i.target

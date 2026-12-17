@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * DTS file for Phytium PE2204 test evb board
+ *
+ * Copyright (c) 2025, Phytium Technology Co., Ltd.
+ */
+
+/dts-v1/;
+/memreserve/ 0x80000000 0x10000;
+
+#include "pe2204-bmc.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/i2c/i2c.h>
+
+/{
+	model = "PE2204 EVB By Phytium";
+	compatible = "phytium,pe2204";
+
+	chosen {
+		stdout-path = "serial1:115200n8";
+	};
+
+	memory@00{
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x73000000>;
+	};
+
+	reserved-memory {
+                #address-cells = <2>;
+                #size-cells = <2>;
+                ranges;
+
+                reserved_region: reserved@f2000000 {
+                        compatible = "isolation_core,reserved-memory";
+                        reg = <0x0 0xf2000000 0x0 0x1000000>;
+                        no-map;
+                };
+        };
+
+	tcm_se {
+		base = <0x32a10c00 0x32a11878 0x32a00128 0x32a0050c>;
+		base_size = <0x400 0x8 0x4 0x4>;
+		protocol = <0x1f 0x21 0x23>;
+		compatible = "phytium,tcm";
+	};
+
+	firmware {
+		optee {
+			compatible = "linaro,optee-tz";
+			method = "smc";
+                };
+        };
+};
+
+&mio0 {
+	status = "okay";
+	clock-frequency = <100000>;
+};
+
+&mio1 {
+	status = "okay";
+};
+
+&mio4 {
+	status = "okay";
+};
+
+&mio5 {
+	status = "okay";
+	clock-frequency = <100000>;
+
+	ipmb@10 {
+		compatible = "ipmb-dev";
+		reg = <(0x10 | I2C_OWN_SLAVE_ADDRESS)>;
+		i2c-protocol;
+	};
+};
+
+&mio6 {
+	status = "okay";
+};
+
+&mio7 {
+	status = "okay";
+};
+
+&mio8 {
+	status = "okay";
+	clock-frequency = <100000>;
+};
+
+&mio10 {
+	status = "okay";
+};
+
+&mio11 {
+	status = "okay";
+	clock-frequency = <100000>;
+};
+
+
+&mio12 {
+	status = "okay";
+};
+
+&usb2_0 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb2_1 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb2_2 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb2_3 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb2_4 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&macb2 {
+	phy-mode = "rgmii";
+	status = "okay";
+};
+
+&macb3 {
+	phy-mode = "rmii";
+	use-mii;
+	use-ncsi;
+	status = "okay";
+	fixed-link {
+	       speed = <100>;
+	       full-duplex;
+       };
+};
+
+&pwm0 {
+	phytium,db = <0 0 0 0 0 0>;
+	status = "okay";
+};
+
+&pwm1 {
+	phytium,db = <0 0 0 0 0 0>;
+	status = "okay";
+};
+
+&pwm2 {
+        phytium,db = <0 0 0 0 0 0>;
+        status = "okay";
+};
+
+&pwm3 {
+        phytium,db = <0 0 0 0 0 0>;
+        status = "okay";
+};
+
+&tacho0 {
+	status = "okay";
+};
+
+&tacho1 {
+	status = "okay";
+};
+
+&tacho2 {
+	status = "okay";
+};
+
+&tacho3 {
+	status = "okay";
+};
+
+&tacho4 {
+	status = "okay";
+};
+
+&tacho15 {
+	status = "okay";
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&uart1 {
+	status = "okay";
+};
+
+&uart2 {
+	status = "okay";
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&gpio2 {
+	status = "okay";
+};
+
+&gpio3 {
+	status = "okay";
+};
+
+&gpio4 {
+	status = "okay";
+};
+
+&gpio5 {
+	status = "okay";
+};
+
+&qspi0 {
+	status = "okay";
+	no-direct-mapping;
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		spi-max-frequency = <10000000>;
+		spi-rx-bus-width = <1>;
+		reg = <0x0>;
+		label = "bmc";
+#include "openbmc-pe2204-flash-layout.dtsi"
+	};
+};
+
+&jpeg_vram0 {
+	status = "okay";
+};
+
+&kcs0 {
+	kcs_chan = <1>;
+	kcs_addr = <0xcb0>;
+	status = "okay";
+};
+&kcs1 {
+	kcs_chan = <2>;
+	kcs_addr = <0xcb8>;
+	status = "okay";
+};
+&kcs3 {
+	kcs_chan = <4>;
+	kcs_addr = <0xca2>;
+	status = "okay";
+};
+
+&snoop {
+	snoop-ports = <0x80 0x81>;
+	status = "okay";
+};
+
+&bt {
+	status = "okay";
+};
+
+&spi0 {
+	status = "okay";
+	global-cs = <1>;
+	flash0: cpu_bios@0 {
+		compatible ="jedec,spi-nor";
+		label= "pnor";
+		spi-max-frequency = <12000000>;
+		reg = <0>;
+		m25p,fast-read;
+		status = "okay";
+	};
+};
+
+&jtag {
+	status = "okay";
+};
+
+&vnet {
+	status = "okay";
+};
+
+&watchdog0 {
+	status = "okay";
+};
+
+&watchdog1 {
+	status = "okay";
+};
+
+&mmc0 {
+	bus-width = <0x00000008>;
+	max-frequency = <52000000>;
+	cap-mmc-hw-reset;
+	cap-mmc-highspeed;
+	no-sdio;
+	no-sd;
+	non-removable;
+	status = "okay";
+};

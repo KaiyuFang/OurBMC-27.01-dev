@@ -1,0 +1,63 @@
+[
+    {
+        "Desc": {
+            "Name": "CPU_Temp",
+            "SensorType": "temperature",
+            "MaxValue": 85,
+            "MinValue": 0
+        },
+        "Params": {
+            "DbusParam": [
+                {
+                    "ParamName": "CPU0",
+                    "Desc": {
+                        "Name": "CPU0_Temp",
+                        "SensorType": "temperature"
+                    }
+                }
+            ]
+        },
+        "Expression": "CPU0"
+    },
+    {
+        "Desc": {
+            "Name": "Board_Ambient_Temp",
+            "SensorType": "temperature",
+            "MaxValue": 85,
+            "MinValue": 0
+        },
+        "Params": {
+            "DbusParam": [
+                {
+                    "ParamName": "A0",
+                    "Desc": {
+                        "Name": "Cpu_Power_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A1",
+                    "Desc": {
+                        "Name": "Board_Temp",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A2",
+                    "Desc": {
+                        "Name": "Dimm_Temp1",
+                        "SensorType": "temperature"
+                    }
+                },
+                {
+                    "ParamName": "A3",
+                    "Desc": {
+                        "Name": "Dimm_Temp2",
+                        "SensorType": "temperature"
+                    }
+                }
+            ]
+        },
+        "Expression": "maxIgnoreNaN(A0, A1, A2, A3)"
+    }
+]

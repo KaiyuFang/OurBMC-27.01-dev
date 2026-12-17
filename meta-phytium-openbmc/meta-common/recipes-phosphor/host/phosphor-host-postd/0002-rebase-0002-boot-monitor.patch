@@ -1,0 +1,812 @@
+From 1c4576cce2c6562f5d7efdfce3b21768061dc8c5 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 20:53:24 +0800
+Subject: [PATCH] rebase: 0002 boot-monitor
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ meson.build                         |  20 +
+ meson.options                       |   6 +
+ monitor/host-postd-monitor@.service |  14 +
+ monitor/host_postd_main.cpp         |  42 +++
+ monitor/host_postd_monitor.cpp      | 562 ++++++++++++++++++++++++++++
+ monitor/host_postd_monitor.hpp      | 105 ++++++
+ 6 files changed, 749 insertions(+)
+ create mode 100644 monitor/host-postd-monitor@.service
+ create mode 100644 monitor/host_postd_main.cpp
+ create mode 100644 monitor/host_postd_monitor.cpp
+ create mode 100644 monitor/host_postd_monitor.hpp
+
+diff --git a/meson.build b/meson.build
+index cf94567..5fdc509 100644
+--- a/meson.build
++++ b/meson.build
+@@ -96,3 +96,23 @@ install_headers(
+ if build_tests.allowed()
+     subdir('test')
+ endif
++
++if get_option('monitor').allowed()
++  configure_file(
++    input: 'monitor/host-postd-monitor@.service',
++    output: 'host-postd-monitor@.service',
++    configuration: conf_data,
++    install: true,
++    install_dir: systemd.get_variable('systemdsystemunitdir'))
++
++  executable(
++    'host-postd-monitor',
++    ['monitor/host_postd_monitor.cpp', 'monitor/host_postd_main.cpp'],
++    dependencies: [
++      sdbusplus,
++      sdeventplus,
++      phosphor_dbus_interfaces,
++    ],
++    install: true,
++  )
++endif
+diff --git a/meson.options b/meson.options
+index 2b2338f..4ee8725 100644
+--- a/meson.options
++++ b/meson.options
+@@ -41,3 +41,9 @@ option(
+     description: 'listen to two lpc snoop ports',
+     value: 'disabled',
+ )
++option(
++    'monitor',
++    type: 'feature',
++    description: 'Build host-postd monitor daemon and service',
++    value: 'enabled',
++)
+\ No newline at end of file
+diff --git a/monitor/host-postd-monitor@.service b/monitor/host-postd-monitor@.service
+new file mode 100644
+index 0000000..d08a9ad
+--- /dev/null
++++ b/monitor/host-postd-monitor@.service
+@@ -0,0 +1,13 @@
++[Unit]
++Description=Host POST/Boot monitor for host %i
++After=lpcsnoop.service
++Wants=lpcsnoop.service
++After=xyz.openbmc_project.State.Host@%i.service
++
++[Service]
++Type=dbus
++ExecStart=@bindir@/host-postd-monitor %i
++SyslogIdentifier=host-postd-monitor%i
++BusName=xyz.openbmc_project.State.BootProgressMonitor%i
++
++[Install]
+diff --git a/monitor/host_postd_main.cpp b/monitor/host_postd_main.cpp
+new file mode 100644
+index 0000000..fbe5513
+--- /dev/null
++++ b/monitor/host_postd_main.cpp
+@@ -0,0 +1,42 @@
++/**
++ * Copyright (c) 2026, Phytium Technology Co., Ltd.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include "host_postd_monitor.hpp"
++
++#include <boost/asio/io_context.hpp>
++
++namespace
++{
++constexpr std::string_view kMonitorServicePrefix{
++    "xyz.openbmc_project.State.BootProgressMonitor"};
++} // namespace
++
++int main(int argc, char* argv[])
++{
++    boost::asio::io_context io;
++    const auto parseHostId = [](int argcIn, char* argvIn[]) {
++        return (argcIn > 1) ? std::string{argvIn[1]} : std::string{"0"};
++    };
++    const std::string hostId = parseHostId(argc, argv);
++
++    auto conn = std::make_shared<sdbusplus::asio::connection>(io);
++    const auto monitorService = std::string{kMonitorServicePrefix} + hostId;
++    conn->request_name(monitorService.c_str());
++
++    BootProgressMonitor monitor(conn, hostId);
++
++    io.run();
++    return 0;
++}
+diff --git a/monitor/host_postd_monitor.cpp b/monitor/host_postd_monitor.cpp
+new file mode 100644
+index 0000000..6621c77
+--- /dev/null
++++ b/monitor/host_postd_monitor.cpp
+@@ -0,0 +1,562 @@
++/**
++ * Copyright (c) 2026, Phytium Technology Co., Ltd.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include "host_postd_monitor.hpp"
++
++#include <sdbusplus/asio/property.hpp>
++#include <sdbusplus/bus.hpp>
++#include <xyz/openbmc_project/State/Boot/Progress/server.hpp>
++
++#include <algorithm>
++#include <array>
++#include <chrono>
++#include <cstdint>
++#include <ctime>
++#include <format>
++#include <functional>
++#include <iomanip>
++#include <iostream>
++#include <ranges>
++#include <utility>
++
++namespace sdbusRule = sdbusplus::bus::match::rules;
++
++namespace
++{
++using ProgressStages = sdbusplus::server::xyz::openbmc_project::state::boot::
++    Progress::ProgressStages;
++
++constexpr std::string_view kMonitorPath{
++    "/xyz/openbmc_project/state/boot_progress"};
++constexpr std::string_view kMonitorIface{
++    "xyz.openbmc_project.State.BootProgressMonitor"};
++
++constexpr std::string_view kPropertiesIface{"org.freedesktop.DBus.Properties"};
++
++constexpr std::string_view kHostServiceBase{"xyz.openbmc_project.State.Host"};
++constexpr std::string_view kHostPathBase{"/xyz/openbmc_project/state/host"};
++constexpr std::string_view kHostStateIface{"xyz.openbmc_project.State.Host"};
++constexpr std::string_view kBootProgressIface{
++    "xyz.openbmc_project.State.Boot.Progress"};
++constexpr std::string_view kBootProgressProp{"BootProgress"};
++constexpr std::string_view kBootProgressLastUpdateProp{
++    "BootProgressLastUpdate"};
++constexpr std::string_view kCurrentHostStateProp{"CurrentHostState"};
++constexpr std::string_view kRestartCauseProp{"RestartCause"};
++constexpr std::string_view kHostStateRunning{
++    "xyz.openbmc_project.State.Host.HostState.Running"};
++constexpr std::string_view kHostStateOff{
++    "xyz.openbmc_project.State.Host.HostState.Off"};
++
++constexpr std::string_view kSoftwareService{
++    "xyz.openbmc_project.Software.BMC.Updater"};
++constexpr std::string_view kSoftwarePath{
++    "/xyz/openbmc_project/software/bios_active"};
++constexpr std::string_view kBiosVersionIface{
++    "xyz.openbmc_project.Software.Version"};
++constexpr std::string_view kBiosVersionProp{"Version"};
++constexpr std::string_view kBiosPurposeProp{"Purpose"};
++
++constexpr std::string_view kWatchdogService{"xyz.openbmc_project.Watchdog"};
++constexpr std::string_view kWatchdogPathBase{
++    "/xyz/openbmc_project/watchdog/host"};
++constexpr std::string_view kWatchdogIntf{"xyz.openbmc_project.State.Watchdog"};
++constexpr std::string_view kWatchdogTimerUse{"CurrentTimerUse"};
++constexpr std::string_view kTimerUseSMSOS{
++    "xyz.openbmc_project.State.Watchdog.TimerUse.SMSOS"};
++
++inline std::string_view lastToken(std::string_view value) noexcept
++{
++    const auto pos = value.rfind('.');
++    return (pos == std::string_view::npos) ? value : value.substr(pos + 1);
++}
++
++inline uint64_t nowEpochSeconds() noexcept
++{
++    using namespace std::chrono;
++    return duration_cast<seconds>(system_clock::now().time_since_epoch())
++        .count();
++}
++
++inline std::string_view lookupPostCodeError(uint8_t code)
++{
++    static constexpr auto postErrMsg =
++        std::to_array<std::pair<uint8_t, std::string_view>>({
++            {0x20, "PLL Init Fail"},
++            {0x40, "SPD reading has failed"},
++            {0x41, "No usable memory detected"},
++            {0x42, "Not Find memory parameter table"},
++            {0x43, "Train Fail"},
++            {0x44, "SPD reading has failed"},
++            {0x45, "Train Fail"},
++            {0x46, "Memory downgrade"},
++            {0x60, "Not Find Parameter table"},
++            {0x61, "Init Fail."},
++            {0x80, "Get Parameter table Fail"},
++            {0x81, "Init Fail"},
++            {0x82, "Internal error"},
++            {0x83, "External error"},
++            {0x84, "Link Speed Reduced"},
++            {0x85, "Link Speed Reduced Warning"},
++            {0x86, "Link Width Reduced"},
++            {0x87, "Link Width Reduced Warning"},
++            {0xA0, "Cryptography Verify Fail"},
++            {0xA1, "Cryptography Hash Compare Fail"},
++        });
++
++    if (const auto it = std::ranges::find(
++            postErrMsg, code, &std::pair<uint8_t, std::string_view>::first);
++        it != postErrMsg.end())
++    {
++        return it->second;
++    }
++    return "Unknown";
++}
++
++struct StageStatus
++{
++    std::string stage;
++    std::string status;
++    std::string errorMsg;
++};
++
++enum class CategoryKind : uint8_t
++{
++    Progress = 0,
++    Error = 1,
++};
++
++struct StageMap
++{
++    uint8_t upper;
++    ProgressStages stage;
++    CategoryKind kind;
++};
++
++[[nodiscard]] inline StageStatus mapPostCodeToStage(uint16_t packed) noexcept
++{
++    const uint8_t code = static_cast<uint8_t>(packed & 0xFF);
++
++    static constexpr auto stageTable = std::to_array<StageMap>({
++        {0x1F, ProgressStages::PrimaryProcInit, CategoryKind::Progress},
++        {0x2F, ProgressStages::PrimaryProcInit, CategoryKind::Error},
++        {0x3F, ProgressStages::MemoryInit, CategoryKind::Progress},
++        {0x4F, ProgressStages::MemoryInit, CategoryKind::Error},
++        {0x5F, ProgressStages::PCIInit, CategoryKind::Progress},
++        {0x6F, ProgressStages::PCIInit, CategoryKind::Error},
++        {0x7F, ProgressStages::SecondaryProcInit, CategoryKind::Progress},
++        {0x8F, ProgressStages::SecondaryProcInit, CategoryKind::Error},
++        {0x9F, ProgressStages::SystemSetup, CategoryKind::Progress},
++        {0xAF, ProgressStages::SystemSetup, CategoryKind::Error},
++        {0xB7, ProgressStages::SystemSetup, CategoryKind::Progress},
++        {0xCF, ProgressStages::MotherboardInit, CategoryKind::Progress},
++        {0xE0, ProgressStages::SystemInitComplete, CategoryKind::Progress},
++        {0xEF, ProgressStages::OSStart, CategoryKind::Progress},
++        {0xFF, ProgressStages::Unspecified, CategoryKind::Progress},
++    });
++
++    const auto it = std::ranges::find_if(stageTable, [code](const auto& m) {
++        return code <= m.upper;
++    });
++    const StageMap& entry = (it != stageTable.end()) ? *it : stageTable.back();
++
++    ProgressStages stageSV = entry.stage;
++
++    std::string_view statusSV = "InProgress";
++    std::string_view errorSV{};
++    static constexpr auto completes = std::to_array<uint8_t>(
++        {0x03, 0x34, 0x37, 0x52, 0x72, 0x95, 0xB0, 0xBC, 0xD0, 0xE0});
++
++    if (entry.kind == CategoryKind::Error)
++    {
++        statusSV = "Failed";
++        errorSV = lookupPostCodeError(code);
++    }
++    else if (std::ranges::binary_search(completes, code))
++    {
++        statusSV = "Completed";
++    }
++
++    return {convertForMessage(stageSV), std::string{statusSV},
++            std::string{errorSV}};
++}
++
++} // namespace
++
++BootProgressMonitor::BootProgressMonitor(
++    std::shared_ptr<sdbusplus::asio::connection> connection,
++    std::string hostId) :
++    conn(std::move(connection)), server(this->conn), hostId(std::move(hostId))
++{
++    hostService = std::string{kHostServiceBase} + this->hostId;
++    hostObjPath = std::string{kHostPathBase} + this->hostId;
++    watchdogPath = std::string{kWatchdogPathBase} + this->hostId;
++
++    iface = server.add_interface(kMonitorPath.data(), kMonitorIface.data());
++    iface->register_method("GetBootInfo", [this]() { return getBootInfo(); });
++    iface->initialize();
++
++    initializeState();
++
++    hostStateMatch = std::make_unique<sdbusplus::bus::match_t>(
++        static_cast<sdbusplus::bus_t&>(*this->conn),
++        sdbusRule::propertiesChanged(hostObjPath.c_str(),
++                                     kHostStateIface.data()),
++        [this](sdbusplus::message_t& msg) { onPropertiesChanged(msg); });
++
++    /* Listen for BIOS Version changes on the fixed DBus object "bios_active".
++     * NOTE: If the "bios_active" DBus object path changes in firmware,
++     *       update kSoftwarePath and the match rule here to keep it in sync.
++     * Rationale: We intentionally bind to the fixed "bios_active" path instead
++     *            of detecting entries via Purpose == "host". During firmware
++     *            updates, uploading a new BIOS image can introduce staging/alt
++     *            entries or swap actives, which risks corrupting or breaking
++     *            the locally maintained BIOS information. Listening to a single
++     *            stable object helps avoid desynchronization.
++     */
++    biosVersionMatch = std::make_unique<sdbusplus::bus::match_t>(
++        static_cast<sdbusplus::bus_t&>(*this->conn),
++        sdbusRule::propertiesChanged(kSoftwarePath.data(),
++                                     kBiosVersionIface.data()),
++        [this](sdbusplus::message_t& msg) { onPropertiesChanged(msg); });
++
++    // Watchdog timer use changes, to mark OS running when needed.
++    watchdogMatch = std::make_unique<sdbusplus::bus::match_t>(
++        static_cast<sdbusplus::bus_t&>(*this->conn),
++        sdbusRule::propertiesChanged(watchdogPath.c_str(),
++                                     kWatchdogIntf.data()),
++        [this](sdbusplus::message_t& msg) { onPropertiesChanged(msg); });
++
++    // Watchdog Timeout signal, emitted when the watchdog timer expires.
++    // The signal carries a single string argument describing the action.
++    watchdogTimeoutMatch = std::make_unique<sdbusplus::bus::match_t>(
++        static_cast<sdbusplus::bus_t&>(*this->conn),
++        sdbusRule::type::signal() + sdbusRule::member("Timeout") +
++            sdbusRule::path(watchdogPath.c_str()) +
++            sdbusRule::interface(kWatchdogService.data()),
++        [this](sdbusplus::message_t& m) { handleWatchdogTimeout(m); });
++
++    // Listen for POST codes via lpcsnoop.
++    snoopListener = std::make_unique<lpcsnoop::SnoopListen>(
++        static_cast<sdbusplus::bus_t&>(*this->conn),
++        [this](FILE*, postcode_t pc) { handlePostCode(pc); });
++}
++
++BootInfoDto BootProgressMonitor::getBootInfo() const
++{
++    BootInfoDto dto;
++    dto.reserve(bootHistory.size());
++    for (const auto& rec : bootHistory)
++    {
++        dto.emplace_back(rec.stageName, rec.timestamp, rec.additionalInfo);
++    }
++    return dto;
++}
++
++void BootProgressMonitor::initializeState()
++{
++    // fetching BIOS version.
++    sdbusplus::asio::getProperty<std::string>(
++        *conn, kSoftwareService.data(), kSoftwarePath.data(),
++        kBiosVersionIface.data(), kBiosVersionProp.data(),
++        [this](const boost::system::error_code& ec2,
++               const std::string& version) {
++            if (!ec2)
++            {
++                biosVersion = std::move(version);
++            }
++        });
++
++    // Fetch current host state
++    sdbusplus::asio::getProperty<std::string>(
++        *conn, hostService.c_str(), hostObjPath.c_str(), kHostStateIface.data(),
++        kCurrentHostStateProp.data(),
++        [this](const boost::system::error_code& ec, const std::string& value) {
++            if (!ec && value == kHostStateRunning)
++            {
++                // First boot detection: mark PowerOn now; later POST codes will
++                // append detailed boot stages when they arrive.
++                recordProgressWithRestartCause("PowerOn");
++
++                // Fetch current BootProgress and BootProgressLastUpdate
++                // to append existing boot progress stages if any, and align
++                // PowerOn timestamp to the boot progress timestamp.
++                fetchBootProgressSnapshot();
++            }
++
++            // Fetch current watchdog timer use so we can mark OSRunning on
++            // startup.
++            sdbusplus::asio::getProperty<std::string>(
++                *conn, kWatchdogService.data(), watchdogPath.c_str(),
++                kWatchdogIntf.data(), kWatchdogTimerUse.data(),
++                [this](const boost::system::error_code& ec,
++                       const std::string& timerUse) {
++                    if (!ec)
++                    {
++                        handleWatchdogTimerUseChange(timerUse);
++                    }
++                });
++        });
++}
++
++void BootProgressMonitor::recordProgressWithRestartCause(
++    std::string_view progress)
++{
++    sdbusplus::asio::getProperty<std::string>(
++        *conn, hostService.c_str(), hostObjPath.c_str(), kHostStateIface.data(),
++        kRestartCauseProp.data(),
++        [this, progress = std::string{progress}](
++            const boost::system::error_code& ec, const std::string& value) {
++            AdditionalInfo info;
++            info["Cause"] = ec ? "Unknown" : lastToken(value);
++            updateBootProgress(progress, std::move(info));
++        });
++}
++
++void BootProgressMonitor::updateBootProgress(
++    std::string_view value, AdditionalInfo&& info,
++    const std::optional<uint64_t>& overrideEpochSeconds)
++{
++    const std::string_view token = lastToken(value);
++    const std::string trimmed(token);
++    const uint64_t ts = overrideEpochSeconds.value_or(nowEpochSeconds());
++
++    // Upsert record in boot history, keeping only the latest per stage name.
++    auto it = std::find_if(
++        bootHistory.begin(), bootHistory.end(),
++        [&trimmed](const auto& rec) { return rec.stageName == trimmed; });
++
++    if (it != bootHistory.end())
++    {
++        it->stageName = trimmed;
++        it->timestamp = ts;
++        it->additionalInfo = std::move(info);
++    }
++    else
++    {
++        bootHistory.emplace_back(BootRecord{trimmed, ts, std::move(info)});
++    }
++}
++
++void BootProgressMonitor::adjustPowerOnTimestamp(uint64_t epochSeconds)
++{
++    const std::string_view powerOnCategory = "PowerOn";
++    auto it = std::find_if(bootHistory.begin(), bootHistory.end(),
++                           [&powerOnCategory](const auto& rec) {
++                               return rec.stageName == powerOnCategory;
++                           });
++
++    if (it != bootHistory.end())
++    {
++        it->timestamp = epochSeconds;
++    }
++}
++
++void BootProgressMonitor::fetchBootProgressSnapshot()
++{
++    sdbusplus::asio::getProperty<std::string>(
++        *conn, hostService.c_str(), hostObjPath.c_str(),
++        kBootProgressIface.data(), kBootProgressProp.data(),
++        [this](const boost::system::error_code& ec, const std::string& value) {
++            if (ec || value.empty() || lastToken(value) == "Unspecified")
++            {
++                return;
++            }
++
++            sdbusplus::asio::getProperty<uint64_t>(
++                *this->conn, hostService.c_str(), hostObjPath.c_str(),
++                kBootProgressIface.data(), kBootProgressLastUpdateProp.data(),
++                [this,
++                 value](const boost::system::error_code& ec2, uint64_t ts) {
++                    AdditionalInfo info;
++                    if (!biosVersion.empty())
++                    {
++                        info["BiosVersion"] = biosVersion;
++                    }
++                    uint64_t useTs = nowEpochSeconds();
++                    if (!ec2)
++                    {
++                        useTs = ts;
++                        adjustPowerOnTimestamp(ts);
++                    }
++                    updateBootProgress(value, std::move(info), useTs);
++                });
++        });
++}
++
++void BootProgressMonitor::onPropertiesChanged(sdbusplus::message_t& msg)
++{
++    std::string ifaceName;
++    PropertyMap changedProps;
++    msg.read(ifaceName, changedProps);
++
++    auto dispatchStringProp =
++        [&](std::string_view expectedIface, std::string_view property,
++            const std::function<void(const std::string&)>& handler) -> bool {
++        if (ifaceName != expectedIface)
++        {
++            return false;
++        }
++
++        const std::string key{property};
++        auto it = changedProps.find(key);
++        if (it == changedProps.end())
++        {
++            return true;
++        }
++
++        if (const auto* value = std::get_if<std::string>(&it->second))
++        {
++            handler(*value);
++        }
++
++        return true;
++    };
++
++    if (dispatchStringProp(
++            kHostStateIface, kCurrentHostStateProp,
++            [this](const std::string& state) { handleHostStateChange(state); }))
++    {
++        return;
++    }
++
++    if (dispatchStringProp(kBiosVersionIface, kBiosVersionProp,
++                           [this](const std::string& newVer) {
++                               if (newVer != biosVersion)
++                               {
++                                   biosVersion = newVer;
++                               }
++                           }))
++    {
++        return;
++    }
++
++    dispatchStringProp(kWatchdogIntf, kWatchdogTimerUse,
++                       [this](const std::string& timerUse) {
++                           handleWatchdogTimerUseChange(timerUse);
++                       });
++}
++
++void BootProgressMonitor::handleHostStateChange(std::string_view state)
++{
++    if (state == kHostStateRunning)
++    {
++        bootHistory.clear();
++        recordProgressWithRestartCause("PowerOn");
++    }
++    else if (state == kHostStateOff)
++    {
++        recordProgressWithRestartCause("PowerOff");
++    }
++}
++
++void BootProgressMonitor::handleWatchdogTimerUseChange(
++    std::string_view timerUse)
++{
++    if (timerUse != kTimerUseSMSOS)
++    {
++        return;
++    }
++
++    const std::string osRunning = convertForMessage(ProgressStages::OSRunning);
++    const uint64_t epoch = nowEpochSeconds();
++
++    setBootProgressWithTimestamp(osRunning, {}, epoch);
++}
++
++void BootProgressMonitor::handleWatchdogTimeout(sdbusplus::message_t& msg)
++{
++    std::string action;
++    try
++    {
++        msg.read(action);
++    }
++    catch (const std::exception&)
++    {
++        action = "Unknown";
++    }
++
++    AdditionalInfo info;
++    info["Status"] = "Failed";
++    info["ErrorReason"] =
++        std::format("OS IPMI Watchdog Timeout - {}", lastToken(action));
++    const std::string osRunning = convertForMessage(ProgressStages::OSRunning);
++
++    // Record the failure for the OSRunning stage.
++    updateBootProgress(osRunning, std::move(info));
++}
++
++void BootProgressMonitor::handlePostCode(const postcode_t& postcode)
++{
++    const primary_post_code_t& postCode = std::get<0>(postcode);
++    if (postCode.empty())
++    {
++        return;
++    }
++
++    const uint16_t packed = [&postCode] {
++        const uint8_t b0 = postCode[0];
++        const uint8_t b1 = postCode.size() > 1 ? postCode[1] : 0;
++        return static_cast<uint16_t>(static_cast<uint16_t>(b1) << 8 | b0);
++    }();
++
++    auto [stage, status, errMsg] = mapPostCodeToStage(packed);
++    const uint64_t epoch = nowEpochSeconds();
++
++    AdditionalInfo info;
++    info["Status"] = std::move(status);
++    if (!errMsg.empty())
++    {
++        info["ErrorReason"] = std::move(errMsg);
++    }
++    info["PostCode"] = std::format("0x{:04x}", packed);
++    if (!biosVersion.empty())
++    {
++        info["BiosVersion"] = biosVersion;
++    }
++
++    setBootProgressWithTimestamp(stage, std::move(info), epoch);
++}
++
++void BootProgressMonitor::setBootProgressWithTimestamp(
++    const std::string& stage, AdditionalInfo&& info, uint64_t epochSeconds)
++{
++    sdbusplus::asio::setProperty(
++        *conn, hostService, hostObjPath, std::string{kBootProgressIface},
++        std::string{kBootProgressProp}, stage,
++        [this, stage, info = std::move(info),
++         epochSeconds](const boost::system::error_code& ec1) mutable {
++            if (ec1)
++            {
++                std::cerr << "Failed to set BootProgress: " << ec1.message()
++                          << '\n';
++                return;
++            }
++
++            updateBootProgress(stage, std::move(info), epochSeconds);
++
++            sdbusplus::asio::setProperty(
++                *conn, hostService, hostObjPath,
++                std::string{kBootProgressIface},
++                std::string{kBootProgressLastUpdateProp}, epochSeconds,
++                [](const boost::system::error_code& ec2) {
++                    if (ec2)
++                    {
++                        std::cerr << "Failed to set BootProgressLastUpdate: "
++                                  << ec2.message() << '\n';
++                    }
++                });
++        });
++}
+diff --git a/monitor/host_postd_monitor.hpp b/monitor/host_postd_monitor.hpp
+new file mode 100644
+index 0000000..ae3dcd7
+--- /dev/null
++++ b/monitor/host_postd_monitor.hpp
+@@ -0,0 +1,105 @@
++/**
++ * Copyright (c) 2026, Phytium Technology Co., Ltd.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++
++#include "lpcsnoop/snoop_listen.hpp"
++
++#include <sdbusplus/asio/connection.hpp>
++#include <sdbusplus/asio/object_server.hpp>
++#include <sdbusplus/bus/match.hpp>
++#include <sdbusplus/message.hpp>
++
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <tuple>
++#include <variant>
++#include <vector>
++
++using AdditionalInfo = std::unordered_map<std::string, std::string>;
++
++struct BootRecord
++{
++    std::string stageName;
++    uint64_t timestamp;
++    AdditionalInfo additionalInfo;
++};
++
++using BootInfo = std::vector<BootRecord>;
++
++// DBus-facing tuple form to preserve the existing ABI shape
++using BootRecordDto = std::tuple<std::string, uint64_t, AdditionalInfo>;
++using BootInfoDto = std::vector<BootRecordDto>;
++using PropertyMap = std::map<std::string, std::variant<std::string>>;
++
++class BootProgressMonitor
++{
++  public:
++    explicit BootProgressMonitor(
++        std::shared_ptr<sdbusplus::asio::connection> connection,
++        std::string hostId);
++
++    BootInfoDto getBootInfo() const;
++
++  private:
++    /* Populate initial state and BIOS version and trigger a boot snapshot if
++     * running. */
++    void initializeState();
++    /* Record a progress stage while attaching the restart cause asynchronously.
++     */
++    void recordProgressWithRestartCause(std::string_view progress);
++    /* Update boot progress with optional additional info and override
++     * timestamp. */
++    void updateBootProgress(
++        std::string_view value, AdditionalInfo&& info = {},
++        const std::optional<uint64_t>& overrideEpochSeconds = std::nullopt);
++    /* Read current BootProgress/LastUpdate from DBus and sync local cache. */
++    void fetchBootProgressSnapshot();
++    /* Route property change notifications to handlers. */
++    void onPropertiesChanged(sdbusplus::message_t& msg);
++    /* React to host state transitions, clearing or appending history as needed.
++     */
++    void handleHostStateChange(std::string_view state);
++    /* React to watchdog timer use changes and mark OS running when needed. */
++    void handleWatchdogTimerUseChange(std::string_view timerUse);
++    /* React to systemd job creation events. */
++    /* React to watchdog timeout signals emitted by watchdog service. */
++    void handleWatchdogTimeout(sdbusplus::message_t& msg);
++    /* Translate POST codes into boot progress records and push them to DBus. */
++    void handlePostCode(const postcode_t& postcode);
++    /* Helper to set BootProgress and timestamp then cache locally. */
++    void setBootProgressWithTimestamp(
++        const std::string& stage, AdditionalInfo&& info, uint64_t epochSeconds);
++    /* Adjust existing PowerOn record timestamp to align with boot progress. */
++    void adjustPowerOnTimestamp(uint64_t epochSeconds);
++
++    std::shared_ptr<sdbusplus::asio::connection> conn;
++    sdbusplus::asio::object_server server;
++    std::string hostId;
++    std::string hostService;
++    std::string hostObjPath;
++    std::string watchdogPath;
++    std::string biosVersion;
++    BootInfo bootHistory;
++    std::shared_ptr<sdbusplus::asio::dbus_interface> iface;
++    std::unique_ptr<sdbusplus::bus::match_t> hostStateMatch;
++    std::unique_ptr<sdbusplus::bus::match_t> biosVersionMatch;
++    std::unique_ptr<sdbusplus::bus::match_t> watchdogMatch;
++    std::unique_ptr<sdbusplus::bus::match_t> watchdogTimeoutMatch;
++    std::unique_ptr<lpcsnoop::SnoopListen> snoopListener;
++};
+-- 
+2.43.0
+

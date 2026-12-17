@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fky <fky@local>
+Date: Wed, 16 Dec 2026 00:00:00 +0800
+Subject: [PATCH] gpio-manager: drop WantedBy from the template unit
+
+systemd 261 refuses to enable a template unit that has WantedBy= set
+(EIDRM: refusing to operate on template unit when destination unit
+multi-user.target is a non-template unit). The instance
+gpio-manager@0.service is enabled explicitly, so drop the template's
+WantedBy= like upstream's other template units.
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+diff --git a/gpio-manager@.service b/gpio-manager@.service
+index 9bdf3d0..581aa78 100644
+--- a/gpio-manager@.service
++++ b/gpio-manager@.service
+@@ -9,5 +9,4 @@ Type=dbus
+ BusName=org.openbmc.control.Power
+ 
+ [Install]
+-WantedBy=multi-user.target
+ Alias=org.openbmc.control.Power@0.service

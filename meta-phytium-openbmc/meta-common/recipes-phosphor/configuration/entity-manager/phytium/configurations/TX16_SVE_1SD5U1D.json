@@ -1,0 +1,866 @@
+[
+    {
+        "Exposes": [
+            {
+                "Name": "Fan 1 Port",
+                "Type": "Fan 1 Port"
+            },
+            {
+                "Name": "Fan 2 Port",
+                "Type": "Fan 2 Port"
+            },
+            {
+                "Name": "Fan 3 Port",
+                "Type": "Fan 3 Port"
+            },
+            {
+                "Name": "Fan 4 Port",
+                "Type": "Fan 4 Port"
+            },
+            {
+                "Name": "Fan 5 Port",
+                "Type": "Fan 5 Port"
+            },
+            {
+                "Index": 0,
+                "Name": "P3V3",
+                "PowerState": "On",
+                "ScaleFactor": 0.3114,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 3.46
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 3.38
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 3.22
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 3.14
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Index": 1,
+                "Name": "CPU_PCIE_P0V9",
+                "PowerState": "On",
+                "ScaleFactor": 0.5683,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 1.14
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 1.02
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 0.78
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 0.66
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Index": 2,
+                "Name": "CPU_VDDQ",
+                "PowerState": "On",
+                "ScaleFactor": 0.5683,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 1.34
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 1.22
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 0.98
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 0.86
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Index": 3,
+                "Name": "CPU_VDD",
+                "PowerState": "On",
+                "ScaleFactor": 0.5683,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 0.96
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 0.88
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 0.72
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 0.64
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Index": 4,
+                "Name": "P12V",
+                "PowerState": "On",
+                "ScaleFactor": 0.0824,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 12.32
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 12.16
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 11.84
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 11.68
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Index": 5,
+                "Name": "PVBAT",
+                "PowerState": "On",
+                "ScaleFactor": 0.3381,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 3.16
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 3.08
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 2.92
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.84
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Index": 6,
+                "Name": "CPU_DDR_PLL_VDDA",
+                "PowerState": "On",
+                "ScaleFactor": 0.5683,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 0.96
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 0.88
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 0.72
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 0.64
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Index": 7,
+                "Name": "P1V8",
+                "PowerState": "On",
+                "ScaleFactor": 0.5683,
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 1.92
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 1.88
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 1.72
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 1.68
+                    }
+                ],
+                "Type": "ADC"
+            },
+            {
+                "Address": "0x48",
+                "Bus": 8,
+                "Name": "Nic Temp",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0x49",
+                "Bus": 8,
+                "Name": "Board Temp",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0x4a",
+                "Bus": 8,
+                "Name": "Cpu Power Temp",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0x4b",
+                "Bus": 8,
+                "Name": "PCIEx8 Slot Temp",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0x4c",
+                "Bus": 8,
+                "Name": "Bmc Board Temp",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0x4d",
+                "Bus": 8,
+                "Name": "PCIEx16 Slot Temp",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0x4e",
+                "Bus": 8,
+                "Name": "Dimm Temp1",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0x4f",
+                "Bus": 8,
+                "Name": "Dimm Temp2",
+                "Thresholds": [
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper critical",
+                        "Severity": 1,
+                        "Value": 80
+                    },
+                    {
+                        "Direction": "greater than",
+                        "Name": "upper non critical",
+                        "Severity": 0,
+                        "Value": 70
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 5
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 2.5
+                    }
+                ],
+                "Type": "TMP75"
+            },
+            {
+                "Address": "0",
+                "Channel": "0x0",
+                "Class": "SESensor",
+                "Command": "0x6",
+                "Name": "CPU0 Temp",
+                "PowerState": "On",
+                "SensorType": "temperature",
+                "Thresholds": [],
+                "Type": "IpmbSensor"
+            },
+            {
+                "Address": "0",
+                "Channel": "0x0",
+                "Class": "SESensor",
+                "Command": "0x7",
+                "Name": "CPU0 Volt",
+                "PowerState": "On",
+                "SensorType": "voltage",
+                "Thresholds": [],
+                "Type": "IpmbSensor"
+            },
+            {
+                "Address": "0",
+                "Channel": "0x0",
+                "Class": "SESensor",
+                "Command": "0x8",
+                "Name": "CPU0 Power",
+                "PowerState": "On",
+                "SensorType": "power",
+                "Thresholds": [],
+                "Type": "IpmbSensor"
+            },
+            {
+                "Address": "0",
+                "Channel": "0x0",
+                "Class": "SESensor",
+                "Command": "0x9",
+                "Name": "CPU0 Current",
+                "PowerState": "On",
+                "SensorType": "current",
+                "Thresholds": [],
+                "Type": "IpmbSensor"
+            },
+            {
+                "Address": "0",
+                "Channel": "0x0",
+                "Class": "SESensor",
+                "Command": "0xa",
+                "Name": "CPU0 Power Temp",
+                "PowerState": "On",
+                "SensorType": "temperature",
+                "Thresholds": [],
+                "Type": "IpmbSensor"
+            }
+        ],
+        "Name": "TX16_SVE_1SD5U1D",
+        "Probe": [
+            "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'TX16_SVE_1SD5*'})"
+        ],
+        "Type": "Board",
+        "xyz.openbmc_project.Inventory.Decorator.Asset": {
+            "Manufacturer": "$BOARD_MANUFACTURER",
+            "Model": "$BOARD_PRODUCT_NAME",
+            "PartNumber": "$BOARD_PART_NUMBER",
+            "SerialNumber": "$BOARD_SERIAL_NUMBER"
+        },
+        "xyz.openbmc_project.Inventory.Decorator.AssetTag": {
+            "AssetTag": "$PRODUCT_ASSET_TAG"
+        },
+        "xyz.openbmc_project.Inventory.Decorator.Compatible": {
+            "Names": [
+                "com.phytium.Hardware.Chassis.Model.TX16"
+            ]
+        },
+        "xyz.openbmc_project.Inventory.Decorator.I2CDevice": {
+            "Address": "$ADDRESS",
+            "Bus": "$BUS",
+            "Name": "TX16_SVE_1SD5U1D"
+        },
+        "xyz.openbmc_project.Inventory.Item.System": {}
+    },
+    {
+        "Exposes": [
+            {
+                "ConnectsToType": "Fan 1 Port",
+                "FanPort": true,
+                "Name": "Fan 1 Downstream Port",
+                "Type": "DownstreamPort"
+            },
+            {
+                "Connector": {
+                    "Pwm": 5,
+                    "PwmName": "CPU0_PWM"
+                },
+                "Index": 4,
+                "Name": "CPU0_FAN",
+		"PowerState": "On",
+                "Thresholds": [
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 1000
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 1500
+                    }
+                ],
+                "Type": "PhytiumFan",
+                "Zone": "CPU0 cooling Zone0"
+            }
+        ],
+        "Name": "CPU0_FAN",
+        "Probe": [
+            "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'TX16_SVE_1SD5*'})"
+        ],
+        "Type": "Fan",
+        "xyz.openbmc_project.Inventory.Decorator.Asset": {
+            "Manufacturer": "FOXCONN",
+            "Model": "PIA060K12W"
+        },
+        "xyz.openbmc_project.Inventory.Decorator.Replaceable": {
+            "FieldReplaceable": true,
+            "HotPluggable": true
+        }
+    },
+    {
+        "Exposes": [
+            {
+                "ConnectsToType": "Fan 2 Port",
+                "FanPort": true,
+                "Name": "Fan 2 Downstream Port",
+                "Type": "DownstreamPort"
+            },
+            {
+                "Connector": {
+                    "Pwm": 0,
+                    "PwmName": "Chassis_PWM1"
+                },
+                "Index": 0,
+                "Name": "Chassis_FAN1",
+		"PowerState": "On",
+                "Thresholds": [
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 1000
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 1500
+                    }
+                ],
+                "Type": "PhytiumFan",
+                "Zone": "Chassis cooling Zone1"
+            }
+        ],
+        "Name": "Chassis_FAN1",
+        "Probe": [
+            "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'TX16_SVE_1SD5*'})"
+        ],
+        "Type": "Fan",
+        "xyz.openbmc_project.Inventory.Decorator.Asset": {
+            "Manufacturer": "FOXCONN",
+            "Model": "PIA060K12W"
+        },
+        "xyz.openbmc_project.Inventory.Decorator.Replaceable": {
+            "FieldReplaceable": true,
+            "HotPluggable": true
+        }
+    },
+    {
+        "Exposes": [
+            {
+                "ConnectsToType": "Fan 3 Port",
+                "FanPort": true,
+                "Name": "Fan 3 Downstream Port",
+                "Type": "DownstreamPort"
+            },
+            {
+                "Connector": {
+                    "Pwm": 1,
+                    "PwmName": "Chassis_PWM2"
+                },
+                "Index": 1,
+                "Name": "Chassis_FAN2",
+		"PowerState": "On",
+                "Thresholds": [
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 1000
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 1500
+                    }
+                ],
+                "Type": "PhytiumFan",
+                "Zone": "Chassis cooling Zone1"
+            }
+        ],
+        "Name": "Chassis_FAN2",
+        "Probe": [
+            "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'TX16_SVE_1SD5*'})"
+        ],
+        "Type": "Fan",
+        "xyz.openbmc_project.Inventory.Decorator.Asset": {
+            "Manufacturer": "FOXCONN",
+            "Model": "PIA060K12W"
+        },
+        "xyz.openbmc_project.Inventory.Decorator.Replaceable": {
+            "FieldReplaceable": true,
+            "HotPluggable": true
+        }
+    },
+    {
+        "Exposes": [
+            {
+                "ConnectsToType": "Fan 4 Port",
+                "FanPort": true,
+                "Name": "Fan 4 Downstream Port",
+                "Type": "DownstreamPort"
+            },
+            {
+                "Connector": {
+                    "Pwm": 2,
+                    "PwmName": "Chassis_PWM3"
+                },
+                "Index": 2,
+                "Name": "Chassis_FAN3",
+		"PowerState": "On",
+                "Thresholds": [
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 1000
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 1500
+                    }
+                ],
+                "Type": "PhytiumFan",
+                "Zone": "Chassis cooling Zone1"
+            }
+        ],
+        "Name": "Chassis_FAN3",
+        "Probe": [
+            "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'TX16_SVE_1SD5*'})"
+        ],
+        "Type": "Fan",
+        "xyz.openbmc_project.Inventory.Decorator.Asset": {
+            "Manufacturer": "FOXCONN",
+            "Model": "PIA060K12W"
+        },
+        "xyz.openbmc_project.Inventory.Decorator.Replaceable": {
+            "FieldReplaceable": true,
+            "HotPluggable": true
+        }
+    },
+    {
+        "Exposes": [
+            {
+                "ConnectsToType": "Fan 5 Port",
+                "FanPort": true,
+                "Name": "Fan 5 Downstream Port",
+                "Type": "DownstreamPort"
+            },
+            {
+                "Connector": {
+                    "Pwm": 3,
+                    "PwmName": "Chassis_PWM4"
+                },
+                "Index": 3,
+                "Name": "Chassis_FAN4",
+		"PowerState": "On",
+                "Thresholds": [
+                    {
+                        "Direction": "less than",
+                        "Name": "lower critical",
+                        "Severity": 1,
+                        "Value": 1000
+                    },
+                    {
+                        "Direction": "less than",
+                        "Name": "lower non critical",
+                        "Severity": 0,
+                        "Value": 1500
+                    }
+                ],
+                "Type": "PhytiumFan",
+                "Zone": "Chassis cooling Zone1"
+            }
+        ],
+        "Name": "Chassis_FAN4",
+        "Probe": [
+            "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'TX16_SVE_1SD5*'})"
+        ],
+        "Type": "Fan",
+        "xyz.openbmc_project.Inventory.Decorator.Asset": {
+            "Manufacturer": "FOXCONN",
+            "Model": "PIA060K12W"
+        },
+        "xyz.openbmc_project.Inventory.Decorator.Replaceable": {
+            "FieldReplaceable": true,
+            "HotPluggable": true
+        }
+    }
+]

@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fky <fky@local>
+Date: Wed, 16 Dec 2026 00:00:00 +0800
+Subject: [PATCH] build against boost 1.92 process v1 headers
+
+boost 1.92 split boost/process into v1/ and v2/. The top-level
+boost/process.hpp is now the v2 API and boost/process/async_pipe.hpp no
+longer exists. virtual-media uses the v1 API, so include the v1 headers
+and define BOOST_PROCESS_VERSION=1 to keep the v1 namespace inline.
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+diff --git a/meson.build b/meson.build
+index 2be3729..a63be1b 100644
+--- a/meson.build
++++ b/meson.build
+@@ -167,6 +167,7 @@ boost = dependency('boost',
+ 
+ add_project_arguments(
+ cxx.get_supported_arguments([
++'-DBOOST_PROCESS_VERSION=1',
+ '-DBOOST_ASIO_USE_TS_EXECUTOR_AS_DEFAULT',
+ '-DBOOST_ASIO_DISABLE_THREADS',
+ '-DBOOST_NO_RTTI',
+diff --git a/src/main.cpp b/src/main.cpp
+index a20c68a..f82dd8f 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -13,7 +13,7 @@
+ #include <boost/asio/spawn.hpp>
+ #include <boost/container/flat_map.hpp>
+ #include <boost/container/flat_set.hpp>
+-#include <boost/process.hpp>
++#include <boost/process/v1.hpp>
+ #include <filesystem>
+ #include <iostream>
+ #include <memory>
+diff --git a/src/state/activating_state.cpp b/src/state/activating_state.cpp
+index 40e4b8e..61f7af0 100644
+--- a/src/state/activating_state.cpp
++++ b/src/state/activating_state.cpp
+@@ -10,7 +10,7 @@
+ #include <boost/asio/spawn.hpp>
+ #include <boost/container/flat_map.hpp>
+ #include <boost/container/flat_set.hpp>
+-#include <boost/process.hpp>
++#include <boost/process/v1.hpp>
+ #include <boost/system/detail/error_code.hpp>
+ #include <filesystem>
+ #include <iostream>
+diff --git a/src/system.hpp b/src/system.hpp
+index a38fe3b..7c793a5 100644
+--- a/src/system.hpp
++++ b/src/system.hpp
+@@ -16,7 +16,7 @@
+ #include <boost/asio/redirect_error.hpp>
+ #include <boost/asio/use_awaitable.hpp>
+ #include <boost/container/flat_map.hpp>
+-#include <boost/process.hpp>
++#include <boost/process/v1.hpp>
+ #include <chrono>
+ #include <cstdint>
+ #include <filesystem>
+diff --git a/src/utils.hpp b/src/utils.hpp
+index 116d130..c428ef4 100644
+--- a/src/utils.hpp
++++ b/src/utils.hpp
+@@ -6,7 +6,7 @@
+ 
+ #include <algorithm>
+ #include <boost/asio/steady_timer.hpp>
+-#include <boost/process/async_pipe.hpp>
++#include <boost/process/v1/async_pipe.hpp>
+ #include <boost/type_traits/has_dereference.hpp>
+ #include <filesystem>
+ #include <fstream>

@@ -1,0 +1,30 @@
+[
+  {
+    "name": "Zone0",
+    "service": "xyz.openbmc_project.Control.Thermal",
+    "members": [
+      "/xyz/openbmc_project/control/thermal/CPU_Zone"
+    ]
+  },
+  {
+    "name": "Zone1",
+    "service": "xyz.openbmc_project.Control.Thermal",
+    "members": [
+      "/xyz/openbmc_project/control/thermal/Chassis_Zone"
+    ]
+  },
+  {
+    "name": "CPU Temp",
+    "service": "xyz.openbmc_project.VirtualSensor",
+    "members": [
+      "/xyz/openbmc_project/sensors/temperature/CPU_Temp"
+    ]
+  },
+  {
+    "name": "Board Ambient Temp",
+    "service": "xyz.openbmc_project.VirtualSensor",
+    "members": [
+      "/xyz/openbmc_project/sensors/temperature/Board_Ambient_Temp"
+    ]
+  }
+]

@@ -1,0 +1,4 @@
+CPLD_GPIO=CPU_JTAG_SELECT
+
+SPI_PATH=/sys/bus/platform/drivers/phytium_spi
+SPI_DEV=2803a000.spi

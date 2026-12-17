@@ -1,0 +1,11 @@
+[Unit]
+Description=enable usb network
+After=phosphor-ipmi-host.service
+
+[Service]
+EnvironmentFile=/etc/usb-network.conf
+Type=oneshot
+ExecStart=/bin/bash -c '/usr/sbin/usb_network.sh $UDC'
+
+[Install]
+WantedBy=multi-user.target

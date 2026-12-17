@@ -1,0 +1,32 @@
+{
+    "Exposes": [
+        {
+	    "EthIndex": 0,
+            "Name": "mgmt-port",
+            "Type": "NIC"
+	},
+	{
+	    "EthIndex": 1,
+            "Name": "ncsi-share",
+            "Type": "NIC"
+	}
+    ],
+    "Name": "Phytium BMC Card",
+    "Probe": [
+        "xyz.openbmc_project.FruDevice({'PRODUCT_PRODUCT_NAME': 'FT-BMC*'})"
+    ],
+    "Type": "Bmc",
+    "xyz.openbmc_project.Common.UUID": {
+        "UUID": "$PRODUCT_INFO_AM1"
+    },
+    "xyz.openbmc_project.Inventory.Decorator.Asset": {
+        "Manufacturer": "$PRODUCT_MANUFACTURER",
+        "PartNumber": "$PRODUCT_PART_NUMBER",
+        "SerialNumber": "$PRODUCT_SERIAL_NUMBER"
+    },
+    "xyz.openbmc_project.Inventory.Decorator.I2CDevice": {
+        "Name": "Phytium BMC Card",
+        "Bus": "$BUS",
+        "Address": "$ADDRESS"
+    }
+}

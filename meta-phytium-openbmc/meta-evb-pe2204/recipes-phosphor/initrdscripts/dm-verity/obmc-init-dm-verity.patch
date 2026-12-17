@@ -1,0 +1,31 @@
+obmc-init: run dm-verity before mounting the rootfs
+
+When the rootfs is dm-verity protected, run /dmverity to open the
+mapped /dev/mapper/rootfs device before the regular mount, and only fall
+back to the unverified mount if veritysetup fails.
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: wangzc <wangzhicheng@phytium.com.cn>
+---
+--- a/obmc-init.sh	2026-10-10 09:51:36.980726227 +0800
++++ b/obmc-init.sh	2026-10-10 09:51:36.990726261 +0800
+@@ -409,7 +409,17 @@
+ 	roopts=$roopts,loop
+ fi
+
+-mount "$rodev" $rodir -t $rofst -o $roopts
++if [ -x /dmverity ]; then
++    echo "mmc-init: Found /dmverity, executing..."
++    /dmverity $rodir $rodev
++    if [ $? -ne 0 ]; then
++        echo "mmc-init: /dmverity failed, falling back to standard mount"
++    fi
++fi
++
++if ! mount | grep -q "${rodir}"; then
++    mount "$rodev" $rodir -t $rofst -o $roopts
++fi
+
+ if test -x "$rodir$fsck"
+ then

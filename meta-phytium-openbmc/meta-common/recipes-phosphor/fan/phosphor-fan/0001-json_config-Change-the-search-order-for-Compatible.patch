@@ -1,0 +1,57 @@
+From 34886bf309fa33d567534212d3a26617f7cc95ad Mon Sep 17 00:00:00 2001
+From: Tian Jingzai <tianjingzai@phytium.com.cn>
+Date: Tue, 4 Mar 2025 17:54:48 +0800
+Subject: [PATCH] json_config: Change the search order for Compatible
+
+Upstream-Status: Inappropriate [oe specific]
+
+Signed-off-by: Tian Jingzai <tianjingzai@phytium.com.cn>
+Change-Id: I765a7d6a51ad628566ec28851dd70ef900ad0fb2
+---
+ json_config.hpp | 22 ++++++++++++++--------
+ 1 file changed, 14 insertions(+), 8 deletions(-)
+
+diff --git a/json_config.hpp b/json_config.hpp
+index 52dd505..45a0ce5 100644
+--- a/json_config.hpp
++++ b/json_config.hpp
+@@ -254,13 +254,6 @@ class JsonConfig
+             return confFile;
+         }
+
+-        // If the default file is there, use it
+-        confFile = fs::path{confBasePath} / appName / fileName;
+-        if (fs::exists(confFile))
+-        {
+-            return confFile;
+-        }
+-
+         // Look for a config file at each entry relative to the base
+         // path and use the first one found
+         auto it = std::find_if(
+@@ -275,8 +268,21 @@ class JsonConfig
+             confFile.clear();
+             _compatibleName.clear();
+         }
++        else
++        {
++            return confFile;
++        }
++
++        // If the default file is there, use it
++        confFile = fs::path{confBasePath} / appName / fileName;
++        if (fs::exists(confFile))
++        {
++            return confFile;
++        }
++
++        confFile.clear();
+
+-        if (confFile.empty() && !isOptional)
++        if (!isOptional)
+         {
+             throw NoConfigFound(appName, fileName);
+         }
+--
+2.23.0
+

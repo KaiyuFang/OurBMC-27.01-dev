@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * dts extension file for Phytium Pe2204 SoC
+ *
+ * Copyright (c) 2025, Phytium Technology Co., Ltd.
+ */
+
+#include "pe2204.dtsi"
+
+&soc {
+	reset: reset@2807e000 {
+		compatible = "phytium,reset";
+		reg = <0x0 0x2807e000 0x0 0x10>;
+		#reset-cells = <1>;
+		status = "okay";
+	};
+
+	i2c0: i2c@28011000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28011000 0x0 0x1000>;
+		interrupts = <GIC_SPI 89 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "smbus_alert";
+		clocks = <&sysclk_50mhz>;
+		resets = <&reset 0>;
+		status = "disabled";
+	};
+
+	i2c1: i2c@28012000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28012000 0x0 0x1000>;
+		interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "smbus_alert";
+		clocks = <&sysclk_50mhz>;
+		resets = <&reset 1>;
+		status = "disabled";
+	};
+
+	i2c2: i2c@28013000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28013000 0x0 0x1000>;
+		interrupts = <GIC_SPI 91 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		resets = <&reset 2>;
+		status = "disabled";
+	};
+
+	jpeg0: jpeg@32b32000 {
+		compatible = "phytium,jpeg";
+		reg = <0x0 0x32b32000 0 0x1000>,
+		      <0x0 0x28072000 0 0x30>,
+		      <0x0 0x28073000 0 0x30>;
+		interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 224 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 225 IRQ_TYPE_LEVEL_HIGH>;
+		phytium,ocm-buf-addr = <0x30c40000 0x30c60000>;
+		status = "disabled";
+	};
+
+	jpeg_vram0: jpeg_vram@32b32000 {
+		compatible = "phytium,jpeg-vram";
+		reg = <0x0 0x32b32000 0 0x1000>,
+		      <0x0 0x32000000 0 0x8000>;
+		interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>;
+		status = "disabled";
+		ddr-mode {
+			phytium,dc-reg = <0x32000000 0x2000>;
+			phytium,dc-vram = <0xf4000000 0x4000000>;
+			phytium,jpeg-vram = <0xf9000000 0x1000000>;
+			phytium,trans-reg = <0x32b3a000 0x1000>;
+		};
+	};
+
+	snoop: snoop@28010000 {
+		compatible = "phytium,snoop-ctrl", "syscon";
+		reg = <0x0 0x28010000 0x0 0x1000>;
+		interrupts = <GIC_SPI 88 IRQ_TYPE_LEVEL_HIGH>;
+		snoop-ports = <0x80>;
+	};
+
+	jtag: jtag@28044000 {
+		compatible = "phytium,jtag-master";
+		reg = <0x0 0x28044000 0x0 0x1000>;
+		interrupts = <0x0 0xa7 0x4>;
+		clocks = <0x8>;
+		clock-names = "phytium_jtag_clk";
+		status = "disabled";
+	};
+
+	mio0: i2c@28014000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28014000 0x0 0x1000>;
+		interrupts = <GIC_SPI 92 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 3>;
+		status = "disabled";
+	};
+
+	mio1: i2c@28016000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28016000 0x0 0x1000>;
+		interrupts = <GIC_SPI 93 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 4>;
+		status = "disabled";
+	};
+
+	mio2: i2c@28018000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28018000 0x0 0x1000>;
+		interrupts = <GIC_SPI 94 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 5>;
+		status = "disabled";
+	};
+
+	mio3: i2c@2801a000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x2801a000 0x0 0x1000>;
+		interrupts = <GIC_SPI 95 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 6>;
+		status = "disabled";
+	};
+
+	mio4: i2c@2801c000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x2801c000 0x0 0x1000>;
+		interrupts = <GIC_SPI 96 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 7>;
+		status = "disabled";
+	};
+
+	mio5: i2c@2801e000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x2801e000 0x0 0x1000>;
+		interrupts = <GIC_SPI 97 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 8>;
+		status = "disabled";
+	};
+
+	mio6: i2c@28020000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28020000 0x0 0x1000>;
+		interrupts = <GIC_SPI 98 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 9>;
+		status = "disabled";
+	};
+
+	mio7: i2c@28022000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28022000 0x0 0x1000>;
+		interrupts = <GIC_SPI 99 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 10>;
+		status = "disabled";
+	};
+
+	mio8: i2c@28024000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28024000 0x0 0x1000>;
+		interrupts = <GIC_SPI 100 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 11>;
+		status = "disabled";
+	};
+
+	mio9: i2c@28026000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28026000 0x0 0x1000>;
+		interrupts = <GIC_SPI 101 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 12>;
+		status = "disabled";
+	};
+
+	mio10: i2c@28028000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28028000 0x0 0x1000>;
+		interrupts = <GIC_SPI 102 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 13>;
+		status = "disabled";
+	};
+
+	mio11: i2c@2802a000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x2802a000 0x0 0x1000>;
+		interrupts = <GIC_SPI 103 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 14>;
+		status = "disabled";
+	};
+
+	mio12: i2c@2802c000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x2802c000 0x0 0x1000>;
+		interrupts = <GIC_SPI 104 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 15>;
+		status = "disabled";
+	};
+
+	mio13: i2c@2802e000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x2802e000 0x0 0x1000>;
+		interrupts = <GIC_SPI 105 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 16>;
+		status = "disabled";
+	};
+
+	mio14: i2c@28030000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28030000 0x0 0x1000>;
+		interrupts = <GIC_SPI 106 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 17>;
+		status = "disabled";
+	};
+
+	mio15: i2c@28032000 {
+		compatible = "phytium,i2c";
+		reg = <0x0 0x28032000 0x0 0x1000>;
+		interrupts = <GIC_SPI 107 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&sysclk_50mhz>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		resets = <&reset 18>;
+		status = "disabled";
+	};
+
+	vnet: ep@0x31000000 {
+		compatible = "phytium,pe2201-pcie-ep";
+		interrupts = <0x00000000 0x0000000a 0x00000004 0x00000000 0x0000000b 0x00000004>;
+		reg = <0x00000000 0x31000000 0x00000000 0x00010000 0x00000011 0x00000000 0x00000001 0x00000000 0x00000000 0x31100000 0x00000000 0x00001000>;
+		reg-names = "reg", "mem", "hpb";
+		max-outbound-regions = <0x00000003>;
+		max-functions = [02];
+		status = "disabled";
+	};
+};

@@ -1,0 +1,2318 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fky <fky@local>
+Date: Wed, 16 Dec 2026 00:00:00 +0800
+Subject: [PATCH] build with OpenSSL 4, new sdbusplus and boost 1.92
+
+The OurBMC bmcweb fork (720f4e6d) predates three upstream dependency
+changes:
+ - sdbusplus moved object_path to sdbusplus::object_path
+ - OpenSSL 4 removed ENGINE and made X509/ASN1 accessors const-correct
+   and opaque (X509_NAME_get_text_by_NID deprecated)
+ - boost 1.92 ships std::formatter<boost::core::basic_string_view>, which
+   collides with bmcweb's generic formatter; boost::beast dropped
+   http::field::content_transfer_encoding
+
+Adapt the fork to the new APIs.
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+diff --git a/http/mutual_tls.cpp b/http/mutual_tls.cpp
+index 209c9299..66d82590 100644
+--- a/http/mutual_tls.cpp
++++ b/http/mutual_tls.cpp
+@@ -36,19 +36,39 @@ extern "C"
+ 
+ std::string getCommonNameFromCert(X509* cert)
+ {
+-    std::string commonName;
+-    // Extract username contained in CommonName
+-    commonName.resize(256, '\0');
+-    int length = X509_NAME_get_text_by_NID(
+-        X509_get_subject_name(cert), NID_commonName, commonName.data(),
+-        static_cast<int>(commonName.size()));
+-    if (length <= 0)
++    // Extract username contained in CommonName.
++    // X509_NAME_get_text_by_NID is deprecated in OpenSSL 4 and also truncates
++    // silently, so walk the name entries directly.
++    const X509_NAME* subject = X509_get_subject_name(cert);
++    if (subject == nullptr)
++    {
++        return "";
++    }
++    int index = X509_NAME_get_index_by_NID(subject, NID_commonName, -1);
++    if (index < 0)
++    {
++        BMCWEB_LOG_DEBUG("TLS cannot get common name to create session");
++        return "";
++    }
++    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
++    if (entry == nullptr)
++    {
++        return "";
++    }
++    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
++    if (data == nullptr)
++    {
++        return "";
++    }
++    const unsigned char* raw = ASN1_STRING_get0_data(data);
++    int length = ASN1_STRING_length(data);
++    if (raw == nullptr || length <= 0)
+     {
+         BMCWEB_LOG_DEBUG("TLS cannot get common name to create session");
+         return "";
+     }
+-    commonName.resize(static_cast<size_t>(length));
+-    return commonName;
++    return std::string(reinterpret_cast<const char*>(raw),
++                       static_cast<size_t>(length));
+ }
+ 
+ bool isUPNMatch(std::string_view upn, std::string_view hostname)
+@@ -125,10 +145,12 @@ std::string getUPNFromCert(X509* peerCert, std::string_view hostname)
+             continue;
+         }
+ 
+-        char* upnChar =
+-            std::bit_cast<char*>(g->d.otherName->value->value.utf8string->data);
++        const ASN1_UTF8STRING* utf8string =
++            g->d.otherName->value->value.utf8string;
++        const char* upnChar =
++            std::bit_cast<const char*>(ASN1_STRING_get0_data(utf8string));
+         unsigned int upnLen = static_cast<unsigned int>(
+-            g->d.otherName->value->value.utf8string->length);
++            ASN1_STRING_length(utf8string));
+         // NOLINTEND(cppcoreguidelines-pro-type-union-access)
+ 
+         std::string upn = std::string(upnChar, upnLen);
+diff --git a/include/boost_formatters.hpp b/include/boost_formatters.hpp
+index bf8397fa..132b69e2 100644
+--- a/include/boost_formatters.hpp
++++ b/include/boost_formatters.hpp
+@@ -51,17 +51,4 @@ struct std::formatter<UrlBase>
+         return std::format_to(ctx.out(), "{}", std::string_view(msg.buffer()));
+     }
+ };
+-
+-template <std::derived_from<boost::core::string_view> StringView>
+-struct std::formatter<StringView>
+-{
+-    constexpr auto parse(std::format_parse_context& ctx)
+-    {
+-        return ctx.begin();
+-    }
+-    auto format(const StringView& msg, auto& ctx) const
+-    {
+-        return std::format_to(ctx.out(), "{}", std::string_view(msg));
+-    }
+-};
+ // NOLINTEND(readability-convert-member-functions-to-static, cert-dcl58-cpp)
+diff --git a/include/dbus_utility.hpp b/include/dbus_utility.hpp
+index 4eedcbf7..8891eeda 100644
+--- a/include/dbus_utility.hpp
++++ b/include/dbus_utility.hpp
+@@ -47,16 +47,16 @@ using DbusVariantType = std::variant<
+     bool,
+     std::vector<uint32_t>,
+     std::vector<uint16_t>,
+-    sdbusplus::message::object_path,
++    sdbusplus::object_path,
+     std::tuple<uint64_t, std::vector<std::tuple<std::string, double, uint64_t>>>,
+-    std::vector<sdbusplus::message::object_path>,
++    std::vector<sdbusplus::object_path>,
+     std::vector<std::tuple<std::string, std::string>>,
+     std::vector<std::tuple<uint32_t, std::vector<uint32_t>>>,
+     std::vector<std::tuple<uint32_t, size_t>>,
+     std::vector<std::tuple<
+-      std::vector<std::tuple<sdbusplus::message::object_path, std::string>>,
++      std::vector<std::tuple<sdbusplus::object_path, std::string>>,
+       std::string, std::string, uint64_t>>,
+-    std::vector<std::pair<sdbusplus::message::object_path, std::string>>,
++    std::vector<std::pair<sdbusplus::object_path, std::string>>,
+     std::vector<std::tuple<std::string, uint64_t, std::string, double>>,
+     std::vector<std::tuple<std::string, std::string, uint64_t, std::string>>
+  >;
+@@ -66,7 +66,7 @@ using DBusPropertiesMap = std::vector<std::pair<std::string, DbusVariantType>>;
+ using DBusInterfacesMap =
+     std::vector<std::pair<std::string, DBusPropertiesMap>>;
+ using ManagedObjectType =
+-    std::vector<std::pair<sdbusplus::message::object_path, DBusInterfacesMap>>;
++    std::vector<std::pair<sdbusplus::object_path, DBusInterfacesMap>>;
+ 
+ // Map of service name to list of interfaces
+ using MapperServiceMap =
+@@ -168,15 +168,15 @@ void getSubTreePaths(
+                        const MapperGetSubTreePathsResponse&)>&& callback);
+ 
+ void getAssociatedSubTree(
+-    const sdbusplus::message::object_path& associatedPath,
+-    const sdbusplus::message::object_path& path, int32_t depth,
++    const sdbusplus::object_path& associatedPath,
++    const sdbusplus::object_path& path, int32_t depth,
+     std::span<const std::string_view> interfaces,
+     std::function<void(const boost::system::error_code&,
+                        const MapperGetSubTreeResponse&)>&& callback);
+ 
+ void getAssociatedSubTreePaths(
+-    const sdbusplus::message::object_path& associatedPath,
+-    const sdbusplus::message::object_path& path, int32_t depth,
++    const sdbusplus::object_path& associatedPath,
++    const sdbusplus::object_path& path, int32_t depth,
+     std::span<const std::string_view> interfaces,
+     std::function<void(const boost::system::error_code&,
+                        const MapperGetSubTreePathsResponse&)>&& callback);
+@@ -208,7 +208,7 @@ void getAssociationEndPoints(
+                        const MapperEndPoints&)>&& callback);
+ 
+ void getManagedObjects(
+-    const std::string& service, const sdbusplus::message::object_path& path,
++    const std::string& service, const sdbusplus::object_path& path,
+     std::function<void(const boost::system::error_code&,
+                        const ManagedObjectType&)>&& callback);
+ } // namespace utility
+diff --git a/include/google/google_service_root.hpp b/include/google/google_service_root.hpp
+index 3d21af7b..74abfd12 100644
+--- a/include/google/google_service_root.hpp
++++ b/include/google/google_service_root.hpp
+@@ -87,7 +87,7 @@ inline void hothGetSubtreeCallback(
+     }
+     for (const auto& [path, services] : subtree)
+     {
+-        sdbusplus::message::object_path objPath(path);
++        sdbusplus::object_path objPath(path);
+         if (objPath.filename() != rotId || services.empty())
+         {
+             continue;
+diff --git a/include/hostname_monitor.hpp b/include/hostname_monitor.hpp
+index 21cc88a5..bb5880fa 100644
+--- a/include/hostname_monitor.hpp
++++ b/include/hostname_monitor.hpp
+@@ -94,20 +94,36 @@ inline int onPropertyUpdate(sd_bus_message* m, void* /* userdata */,
+         return 0;
+     }
+ 
+-    const int maxKeySize = 256;
+-    std::array<char, maxKeySize> cnBuffer{};
+-
+-    int cnLength =
+-        X509_NAME_get_text_by_NID(X509_get_subject_name(cert), NID_commonName,
+-                                  cnBuffer.data(), cnBuffer.size());
+-    if (cnLength == -1)
++    // X509_NAME_get_text_by_NID is deprecated in OpenSSL 4; walk the name
++    // entries directly instead.
++    std::string cnStorage;
+     {
+-        BMCWEB_LOG_ERROR("Failed to read NID_commonName");
+-        X509_free(cert);
+-        return 0;
++        const X509_NAME* subject = X509_get_subject_name(cert);
++        int index = subject == nullptr
++                        ? -1
++                        : X509_NAME_get_index_by_NID(subject, NID_commonName, -1);
++        if (index < 0)
++        {
++            BMCWEB_LOG_ERROR("Failed to read NID_commonName");
++            X509_free(cert);
++            return 0;
++        }
++        const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
++        const ASN1_STRING* data =
++            entry == nullptr ? nullptr : X509_NAME_ENTRY_get_data(entry);
++        const unsigned char* raw =
++            data == nullptr ? nullptr : ASN1_STRING_get0_data(data);
++        int length = data == nullptr ? -1 : ASN1_STRING_length(data);
++        if (raw == nullptr || length <= 0)
++        {
++            BMCWEB_LOG_ERROR("Failed to read NID_commonName");
++            X509_free(cert);
++            return 0;
++        }
++        cnStorage.assign(reinterpret_cast<const char*>(raw),
++                         static_cast<size_t>(length));
+     }
+-    std::string_view cnValue(std::begin(cnBuffer),
+-                             static_cast<size_t>(cnLength));
++    std::string_view cnValue(cnStorage);
+ 
+     EVP_PKEY* pPubKey = X509_get_pubkey(cert);
+     if (pPubKey == nullptr)
+@@ -128,8 +144,9 @@ inline int onPropertyUpdate(sd_bus_message* m, void* /* userdata */,
+     if (asn1 != nullptr)
+     {
+         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+-        std::string_view comment(reinterpret_cast<const char*>(asn1->data),
+-                                 static_cast<size_t>(asn1->length));
++        std::string_view comment(
++            reinterpret_cast<const char*>(ASN1_STRING_get0_data(asn1)),
++            static_cast<size_t>(ASN1_STRING_length(asn1)));
+         BMCWEB_LOG_DEBUG("x509Comment: {}", comment);
+ 
+         if (ensuressl::x509Comment == comment && isSelfSigned == 1 &&
+diff --git a/include/http_utility.hpp b/include/http_utility.hpp
+index ce5f23e4..97685262 100644
+--- a/include/http_utility.hpp
++++ b/include/http_utility.hpp
+@@ -47,7 +47,6 @@ inline ContentType getContentType(std::string_view contentTypeHeader)
+     using boost::spirit::x3::parse;
+     using boost::spirit::x3::space;
+     using boost::spirit::x3::symbols;
+-    using boost::spirit::x3::uint_;
+ 
+     const symbols<ContentType> knownMimeType{
+         {"application/cbor", ContentType::CBOR},
+@@ -86,7 +85,6 @@ inline ContentType getPreferredContentType(
+     using boost::spirit::x3::parse;
+     using boost::spirit::x3::space;
+     using boost::spirit::x3::symbols;
+-    using boost::spirit::x3::uint_;
+ 
+     const symbols<ContentType> knownMimeType{
+         {"application/cbor", ContentType::CBOR},
+diff --git a/include/image_upload.hpp b/include/image_upload.hpp
+index f6a0dfc4..5802a22e 100644
+--- a/include/image_upload.hpp
++++ b/include/image_upload.hpp
+@@ -79,7 +79,7 @@ inline void uploadImageHandler(
+         [asyncResp](sdbusplus::message_t& m) {
+             BMCWEB_LOG_DEBUG("Match fired");
+ 
+-            sdbusplus::message::object_path path;
++            sdbusplus::object_path path;
+             dbus::utility::DBusInterfacesMap interfaces;
+             m.read(path, interfaces);
+ 
+diff --git a/include/obmc_console.hpp b/include/obmc_console.hpp
+index 40b72fe9..ffd9b5ad 100644
+--- a/include/obmc_console.hpp
++++ b/include/obmc_console.hpp
+@@ -303,7 +303,7 @@ inline void onOpen(crow::websocket::Connection& conn)
+         consoleLeaf = conn.url().segments().back();
+     }
+     std::string consolePath =
+-        sdbusplus::message::object_path("/xyz/openbmc_project/console") /
++        sdbusplus::object_path("/xyz/openbmc_project/console") /
+         consoleLeaf;
+ 
+     BMCWEB_LOG_DEBUG("Console Object path = {} Request target = {}",
+diff --git a/include/openbmc_dbus_rest.hpp b/include/openbmc_dbus_rest.hpp
+index d2bd48f8..e695f524 100644
+--- a/include/openbmc_dbus_rest.hpp
++++ b/include/openbmc_dbus_rest.hpp
+@@ -265,7 +265,7 @@ inline void getManagedObjectsForEnumerate(
+     BMCWEB_LOG_DEBUG(
+         "getManagedObjectsForEnumerate {} object_manager_path {} connection_name {}",
+         objectName, objectManagerPath, connectionName);
+-    sdbusplus::message::object_path path(objectManagerPath);
++    sdbusplus::object_path path(objectManagerPath);
+     dbus::utility::getManagedObjects(
+         connectionName, path,
+         [transaction, objectName,
+diff --git a/include/user_monitor.hpp b/include/user_monitor.hpp
+index 70c4a1e9..21cca2c3 100644
+--- a/include/user_monitor.hpp
++++ b/include/user_monitor.hpp
+@@ -15,7 +15,7 @@ namespace bmcweb
+ 
+ inline void onUserRemoved(sdbusplus::message_t& msg)
+ {
+-    sdbusplus::message::object_path p;
++    sdbusplus::object_path p;
+     msg.read(p);
+     std::string username = p.filename();
+     persistent_data::SessionStore::getInstance().removeSessionsByUsername(
+diff --git a/include/vm_websocket.hpp b/include/vm_websocket.hpp
+index 2d3c77c1..675eadfc 100644
+--- a/include/vm_websocket.hpp
++++ b/include/vm_websocket.hpp
+@@ -489,7 +489,7 @@ static SessionMap sessions;
+ 
+ inline void afterGetSocket(
+     crow::websocket::Connection& conn,
+-    const sdbusplus::message::object_path& path,
++    const sdbusplus::object_path& path,
+     const boost::system::error_code& ec,
+     const dbus::utility::DBusPropertiesMap& propertiesList)
+ {
+diff --git a/redfish-core/include/redfish_aggregator.hpp b/redfish-core/include/redfish_aggregator.hpp
+index 00c6e559..5eccabbc 100644
+--- a/redfish-core/include/redfish_aggregator.hpp
++++ b/redfish-core/include/redfish_aggregator.hpp
+@@ -898,7 +898,7 @@ class RedfishAggregator
+             handler)
+     {
+         BMCWEB_LOG_DEBUG("Gathering satellite configs");
+-        sdbusplus::message::object_path path("/xyz/openbmc_project/inventory");
++        sdbusplus::object_path path("/xyz/openbmc_project/inventory");
+         dbus::utility::getManagedObjects(
+             "xyz.openbmc_project.EntityManager", path,
+             [handler{std::move(handler)}](
+diff --git a/redfish-core/include/snmp_trap_event_clients.hpp b/redfish-core/include/snmp_trap_event_clients.hpp
+index 8f476644..ca08e1e0 100644
+--- a/redfish-core/include/snmp_trap_event_clients.hpp
++++ b/redfish-core/include/snmp_trap_event_clients.hpp
+@@ -104,7 +104,7 @@ inline void getSnmpTrapClient(
+ 
+             for (const auto& objpath : resp)
+             {
+-                sdbusplus::message::object_path path(objpath.first);
++                sdbusplus::object_path path(objpath.first);
+                 const std::string snmpId = path.filename();
+                 if (snmpId.empty())
+                 {
+@@ -159,7 +159,7 @@ inline void afterSnmpClientCreate(
+         messages::internalError(asyncResp->res);
+         return;
+     }
+-    sdbusplus::message::object_path path(dbusSNMPid);
++    sdbusplus::object_path path(dbusSNMPid);
+     const std::string snmpId = path.filename();
+     if (snmpId.empty())
+     {
+@@ -217,8 +217,8 @@ inline void deleteSnmpTrapClient(
+     // request is "snmp1", which will be "1" after being erased.
+     snmpTrapId.remove_prefix(4);
+ 
+-    sdbusplus::message::object_path snmpPath =
+-        sdbusplus::message::object_path(
++    sdbusplus::object_path snmpPath =
++        sdbusplus::object_path(
+             "/xyz/openbmc_project/network/snmp/manager") /
+         std::string(snmpTrapId);
+ 
+diff --git a/redfish-core/include/utils/chassis_utils.hpp b/redfish-core/include/utils/chassis_utils.hpp
+index bc856a6a..d63f6c66 100644
+--- a/redfish-core/include/utils/chassis_utils.hpp
++++ b/redfish-core/include/utils/chassis_utils.hpp
+@@ -55,7 +55,7 @@ void getValidChassisPath(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+             std::optional<std::string> chassisPath;
+             for (const std::string& chassis : chassisPaths)
+             {
+-                sdbusplus::message::object_path path(chassis);
++                sdbusplus::object_path path(chassis);
+                 std::string chassisName = path.filename();
+                 if (chassisName.empty())
+                 {
+diff --git a/redfish-core/include/utils/collection.hpp b/redfish-core/include/utils/collection.hpp
+index fc5cd640..5ffe40a0 100644
+--- a/redfish-core/include/utils/collection.hpp
++++ b/redfish-core/include/utils/collection.hpp
+@@ -63,7 +63,7 @@ inline void handleCollectionMembers(
+     std::vector<std::string> pathNames;
+     for (const auto& object : objects)
+     {
+-        sdbusplus::message::object_path path(object);
++        sdbusplus::object_path path(object);
+         std::string leaf = path.filename();
+         if (leaf.empty())
+         {
+diff --git a/redfish-core/include/utils/dbus_utils.hpp b/redfish-core/include/utils/dbus_utils.hpp
+index 008fef2c..dde723be 100644
+--- a/redfish-core/include/utils/dbus_utils.hpp
++++ b/redfish-core/include/utils/dbus_utils.hpp
+@@ -54,7 +54,7 @@ template <typename PropertyType>
+ void setDbusProperty(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     std::string_view redfishPropertyName, std::string_view processName,
+-    const sdbusplus::message::object_path& path, std::string_view interface,
++    const sdbusplus::object_path& path, std::string_view interface,
+     std::string_view dbusProperty, const PropertyType& prop)
+ {
+     std::string processNameStr(processName);
+@@ -75,7 +75,7 @@ void setDbusProperty(
+ template <typename DbusPropertyType>
+ void setDbusPropertyAction(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+-    std::string_view processName, const sdbusplus::message::object_path& path,
++    std::string_view processName, const sdbusplus::object_path& path,
+     std::string_view interface, std::string_view dbusProperty,
+     std::string_view redfishActionParameterName,
+     std::string_view redfishActionName, const DbusPropertyType& prop)
+diff --git a/redfish-core/include/utils/sensor_utils.hpp b/redfish-core/include/utils/sensor_utils.hpp
+index de1998de..c16b503c 100644
+--- a/redfish-core/include/utils/sensor_utils.hpp
++++ b/redfish-core/include/utils/sensor_utils.hpp
+@@ -116,7 +116,7 @@ class InventoryItem
+     explicit InventoryItem(const std::string& objPath) : objectPath(objPath)
+     {
+         // Set inventory item name to last node of object path
+-        sdbusplus::message::object_path path(objectPath);
++        sdbusplus::object_path path(objectPath);
+         name = path.filename();
+         if (name.empty())
+         {
+@@ -727,7 +727,7 @@ inline bool objectExcerptToJson(
+         return false;
+     }
+ 
+-    sdbusplus::message::object_path sensorPath(path);
++    sdbusplus::object_path sensorPath(path);
+     std::string sensorName = sensorPath.filename();
+     std::string sensorType = sensorPath.parent_path().filename();
+     if (sensorName.empty() || sensorType.empty())
+@@ -765,11 +765,11 @@ inline void getAllSensorObjects(
+     std::function<void(const boost::system::error_code& ec,
+                        SensorServicePathList&)>&& callback)
+ {
+-    sdbusplus::message::object_path endpointPath{associatedPath};
++    sdbusplus::object_path endpointPath{associatedPath};
+     endpointPath /= "all_sensors";
+ 
+     dbus::utility::getAssociatedSubTree(
+-        endpointPath, sdbusplus::message::object_path(path), depth, interfaces,
++        endpointPath, sdbusplus::object_path(path), depth, interfaces,
+         [callback = std::move(callback)](
+             const boost::system::error_code& ec,
+             const dbus::utility::MapperGetSubTreeResponse& subtree) {
+diff --git a/redfish-core/include/utils/sw_utils.hpp b/redfish-core/include/utils/sw_utils.hpp
+index f4872b5e..49a09aaa 100644
+--- a/redfish-core/include/utils/sw_utils.hpp
++++ b/redfish-core/include/utils/sw_utils.hpp
+@@ -43,19 +43,19 @@ constexpr const char* biosPurpose =
+ constexpr const char* bmcPurpose =
+     "xyz.openbmc_project.Software.Version.VersionPurpose.BMC";
+ 
+-inline std::optional<sdbusplus::message::object_path> getFunctionalSoftwarePath(
++inline std::optional<sdbusplus::object_path> getFunctionalSoftwarePath(
+     const std::string& swType)
+ {
+     if (swType == bmcPurpose)
+     {
+         if constexpr (BMCWEB_REDFISH_UPDATESERVICE_USE_DBUS)
+         {
+-            return sdbusplus::message::object_path(
++            return sdbusplus::object_path(
+                 "/xyz/openbmc_project/software/bmc/functional");
+         }
+         else
+         {
+-            return sdbusplus::message::object_path(
++            return sdbusplus::object_path(
+                 "/xyz/openbmc_project/software/functional");
+         }
+     }
+@@ -63,12 +63,12 @@ inline std::optional<sdbusplus::message::object_path> getFunctionalSoftwarePath(
+     {
+         if constexpr (BMCWEB_REDFISH_UPDATESERVICE_USE_DBUS)
+         {
+-            return sdbusplus::message::object_path(
++            return sdbusplus::object_path(
+                 "/xyz/openbmc_project/software/bios/functional");
+         }
+         else
+         {
+-            return sdbusplus::message::object_path(
++            return sdbusplus::object_path(
+                 "/xyz/openbmc_project/software/functional");
+         }
+     }
+@@ -189,7 +189,7 @@ inline void afterGetSubtree(
+              std::vector<std::pair<std::string, std::vector<std::string>>>>&
+              obj : subtree)
+     {
+-        sdbusplus::message::object_path path(obj.first);
++        sdbusplus::object_path path(obj.first);
+         std::string swId = path.filename();
+         if (swId.empty())
+         {
+@@ -256,7 +256,7 @@ inline void afterAssociatedEndpoints(
+     //        "/xyz/openbmc_project/software/230fb078"
+     for (const auto& sw : functionalSw)
+     {
+-        sdbusplus::message::object_path path(sw);
++        sdbusplus::object_path path(sw);
+         std::string leaf = path.filename();
+         if (leaf.empty())
+         {
+@@ -442,7 +442,7 @@ inline void handleUpdateableEndpoints(
+         // so don't throw error here.
+         return;
+     }
+-    sdbusplus::message::object_path reqSwObjPath(
++    sdbusplus::object_path reqSwObjPath(
+         "/xyz/openbmc_project/software");
+     reqSwObjPath = reqSwObjPath / *swId;
+ 
+@@ -491,7 +491,7 @@ inline void getSwUpdatableStatus(
+ {
+     if constexpr (BMCWEB_REDFISH_UPDATESERVICE_USE_DBUS)
+     {
+-        sdbusplus::message::object_path swObjectPath(
++        sdbusplus::object_path swObjectPath(
+             "/xyz/openbmc_project/software");
+         swObjectPath = swObjectPath / *swId;
+         constexpr std::array<std::string_view, 1> interfaces = {
+diff --git a/redfish-core/include/utils/systems_utils.hpp b/redfish-core/include/utils/systems_utils.hpp
+index e376f0ff..4a8c2a61 100644
+--- a/redfish-core/include/utils/systems_utils.hpp
++++ b/redfish-core/include/utils/systems_utils.hpp
+@@ -75,7 +75,7 @@ inline void handleSystemCollectionMembers(
+     std::vector<std::string> pathNames;
+     for (const auto& object : objects)
+     {
+-        sdbusplus::message::object_path path(object);
++        sdbusplus::object_path path(object);
+         std::string leaf = path.filename();
+         if (leaf.empty())
+         {
+diff --git a/redfish-core/include/utils/telemetry_utils.hpp b/redfish-core/include/utils/telemetry_utils.hpp
+index df71027b..4490a4a4 100644
+--- a/redfish-core/include/utils/telemetry_utils.hpp
++++ b/redfish-core/include/utils/telemetry_utils.hpp
+@@ -32,14 +32,14 @@ constexpr const char* reportInterface = "xyz.openbmc_project.Telemetry.Report";
+ 
+ inline std::string getDbusReportPath(std::string_view id)
+ {
+-    sdbusplus::message::object_path reportsPath(
++    sdbusplus::object_path reportsPath(
+         "/xyz/openbmc_project/Telemetry/Reports/TelemetryService");
+     return {reportsPath / id};
+ }
+ 
+ inline std::string getDbusTriggerPath(std::string_view id)
+ {
+-    sdbusplus::message::object_path triggersPath(
++    sdbusplus::object_path triggersPath(
+         "/xyz/openbmc_project/Telemetry/Triggers/TelemetryService");
+     return {triggersPath / id};
+ }
+@@ -47,7 +47,7 @@ inline std::string getDbusTriggerPath(std::string_view id)
+ inline std::optional<std::string> getTriggerIdFromDbusPath(
+     const std::string& dbusPath)
+ {
+-    sdbusplus::message::object_path converted(dbusPath);
++    sdbusplus::object_path converted(dbusPath);
+ 
+     if (converted.parent_path() !=
+         "/xyz/openbmc_project/Telemetry/Triggers/TelemetryService")
+diff --git a/redfish-core/lib/account_service.hpp b/redfish-core/lib/account_service.hpp
+index f15b2695..cd6bc5f1 100644
+--- a/redfish-core/lib/account_service.hpp
++++ b/redfish-core/lib/account_service.hpp
+@@ -560,7 +560,7 @@ inline void getLDAPConfigData(const std::string& ldapType,
+                 return;
+             }
+             std::string service = resp.begin()->first;
+-            sdbusplus::message::object_path path(ldapRootObject);
++            sdbusplus::object_path path(ldapRootObject);
+             dbus::utility::getManagedObjects(
+                 service, path,
+                 [callback, ldapType](const boost::system::error_code& ec2,
+@@ -1224,7 +1224,7 @@ inline void updateUserProperties(
+     const std::optional<std::vector<std::string>>& accountTypes, bool userSelf,
+     const std::shared_ptr<persistent_data::UserSession>& session)
+ {
+-    sdbusplus::message::object_path tempObjPath(rootUserDbusPath);
++    sdbusplus::object_path tempObjPath(rootUserDbusPath);
+     tempObjPath /= username;
+     std::string dbusObjectPath(tempObjPath);
+ 
+@@ -1292,7 +1292,7 @@ inline void handleAccountServiceClientCertificatesInstanceGet(
+         "/redfish/v1/AccountService/MultiFactorAuth/ClientCertificate/Certificates/{}",
+         id);
+     std::string objPath =
+-        sdbusplus::message::object_path(certs::authorityObjectPath) / id;
++        sdbusplus::object_path(certs::authorityObjectPath) / id;
+     getCertificateProperties(
+         asyncResp, objPath,
+         "xyz.openbmc_project.Certs.Manager.Authority.Truststore", id, certURL,
+@@ -1694,7 +1694,7 @@ inline void handleAccountServicePatch(
+     {
+         setDbusProperty(
+             asyncResp, "MinPasswordLength", "xyz.openbmc_project.User.Manager",
+-            sdbusplus::message::object_path("/xyz/openbmc_project/user"),
++            sdbusplus::object_path("/xyz/openbmc_project/user"),
+             "xyz.openbmc_project.User.AccountPolicy", "MinPasswordLength",
+             *minPasswordLength);
+     }
+@@ -1709,7 +1709,7 @@ inline void handleAccountServicePatch(
+         setDbusProperty(
+             asyncResp, "EnforcePasswordHistoryCount",
+             "xyz.openbmc_project.User.Manager",
+-            sdbusplus::message::object_path("/xyz/openbmc_project/user"),
++            sdbusplus::object_path("/xyz/openbmc_project/user"),
+             "xyz.openbmc_project.User.AccountPolicy",
+             "RememberOldPasswordTimes", *enforcePasswordHistoryCount);
+     }
+@@ -1733,7 +1733,7 @@ inline void handleAccountServicePatch(
+         setDbusProperty(
+             asyncResp, "AccountLockoutDuration",
+             "xyz.openbmc_project.User.Manager",
+-            sdbusplus::message::object_path("/xyz/openbmc_project/user"),
++            sdbusplus::object_path("/xyz/openbmc_project/user"),
+             "xyz.openbmc_project.User.AccountPolicy", "AccountUnlockTimeout",
+             value);
+     }
+@@ -1742,7 +1742,7 @@ inline void handleAccountServicePatch(
+         setDbusProperty(
+             asyncResp, "AccountLockoutThreshold",
+             "xyz.openbmc_project.User.Manager",
+-            sdbusplus::message::object_path("/xyz/openbmc_project/user"),
++            sdbusplus::object_path("/xyz/openbmc_project/user"),
+             "xyz.openbmc_project.User.AccountPolicy",
+             "MaxLoginAttemptBeforeLockout", *lockoutThreshold);
+     }
+@@ -1795,7 +1795,7 @@ inline void handleAccountCollectionGet(
+     {
+         thisUser = req.session->username;
+     }
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/user");
++    sdbusplus::object_path path("/xyz/openbmc_project/user");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.User.Manager", path,
+         [asyncResp, thisUser, effectiveUserPrivileges](
+@@ -1864,7 +1864,7 @@ inline void processAfterCreateUser(
+         // created, but the password set
+         // failed.Something is wrong, so delete the user
+         // that we've already created
+-        sdbusplus::message::object_path tempObjPath(rootUserDbusPath);
++        sdbusplus::object_path tempObjPath(rootUserDbusPath);
+         tempObjPath /= username;
+         const std::string userPath(tempObjPath);
+ 
+@@ -2106,7 +2106,7 @@ inline void handleAccountGet(
+         }
+     }
+ 
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/user");
++    sdbusplus::object_path path("/xyz/openbmc_project/user");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.User.Manager", path,
+         [asyncResp,
+@@ -2120,7 +2120,7 @@ inline void handleAccountGet(
+             const auto userIt = std::ranges::find_if(
+                 users,
+                 [accountName](
+-                    const std::pair<sdbusplus::message::object_path,
++                    const std::pair<sdbusplus::object_path,
+                                     dbus::utility::DBusInterfacesMap>& user) {
+                     return accountName == user.first.filename();
+                 });
+@@ -2260,7 +2260,7 @@ inline void handleAccountDelete(
+         messages::resourceNotFound(asyncResp->res, "ManagerAccount", username);
+         return;
+     }
+-    sdbusplus::message::object_path tempObjPath(rootUserDbusPath);
++    sdbusplus::object_path tempObjPath(rootUserDbusPath);
+     tempObjPath /= username;
+     const std::string userPath(tempObjPath);
+ 
+diff --git a/redfish-core/lib/cable.hpp b/redfish-core/lib/cable.hpp
+index 49279161..87ada357 100644
+--- a/redfish-core/lib/cable.hpp
++++ b/redfish-core/lib/cable.hpp
+@@ -174,7 +174,7 @@ inline void afterHandleCableGet(
+ 
+     for (const auto& [objectPath, serviceMap] : subtree)
+     {
+-        sdbusplus::message::object_path path(objectPath);
++        sdbusplus::object_path path(objectPath);
+         if (path.filename() != cableId)
+         {
+             continue;
+diff --git a/redfish-core/lib/certificate_service.hpp b/redfish-core/lib/certificate_service.hpp
+index 6d69bc9f..8348e797 100644
+--- a/redfish-core/lib/certificate_service.hpp
++++ b/redfish-core/lib/certificate_service.hpp
+@@ -275,7 +275,7 @@ inline void getCertificateList(
+             links = nlohmann::json::array();
+             for (const auto& certPath : certPaths)
+             {
+-                sdbusplus::message::object_path objPath(certPath);
++                sdbusplus::object_path objPath(certPath);
+                 std::string certId = objPath.filename();
+                 if (certId.empty())
+                 {
+@@ -421,7 +421,7 @@ inline void getCertificateProperties(
+ inline void deleteCertificate(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     const std::string& service,
+-    const sdbusplus::message::object_path& objectPath)
++    const sdbusplus::object_path& objectPath)
+ {
+     dbus::utility::async_method_call(
+         asyncResp,
+@@ -572,14 +572,14 @@ inline void handleReplaceCertificateAction(
+     }
+ 
+     std::string id;
+-    sdbusplus::message::object_path objectPath;
++    sdbusplus::object_path objectPath;
+     std::string name;
+     std::string service;
+     if (crow::utility::readUrlSegments(*parsedUrl, "redfish", "v1", "Managers",
+                                        "bmc", "NetworkProtocol", "HTTPS",
+                                        "Certificates", std::ref(id)))
+     {
+-        objectPath = sdbusplus::message::object_path(certs::httpsObjectPath) /
++        objectPath = sdbusplus::object_path(certs::httpsObjectPath) /
+                      id;
+         name = "HTTPS certificate";
+         service = certs::httpsServiceName;
+@@ -588,7 +588,7 @@ inline void handleReplaceCertificateAction(
+                                             "AccountService", "LDAP",
+                                             "Certificates", std::ref(id)))
+     {
+-        objectPath = sdbusplus::message::object_path(certs::ldapObjectPath) /
++        objectPath = sdbusplus::object_path(certs::ldapObjectPath) /
+                      id;
+         name = "LDAP certificate";
+         service = certs::ldapServiceName;
+@@ -598,7 +598,7 @@ inline void handleReplaceCertificateAction(
+                                             "Certificates", std::ref(id)))
+     {
+         objectPath =
+-            sdbusplus::message::object_path(certs::authorityObjectPath) / id;
++            sdbusplus::object_path(certs::authorityObjectPath) / id;
+         name = "TrustStore certificate";
+         service = certs::authorityServiceName;
+     }
+@@ -890,7 +890,7 @@ inline void handleGenerateCSRAction(
+ 
+             dbus::utility::DBusInterfacesMap interfacesProperties;
+ 
+-            sdbusplus::message::object_path csrObjectPath;
++            sdbusplus::object_path csrObjectPath;
+             m.read(csrObjectPath, interfacesProperties);
+             BMCWEB_LOG_DEBUG("CSR object added{}", csrObjectPath.str);
+             for (const auto& interface : interfacesProperties)
+@@ -1022,7 +1022,7 @@ inline void handleHTTPSCertificateCollectionPost(
+                 return;
+             }
+ 
+-            sdbusplus::message::object_path path(objectPath);
++            sdbusplus::object_path path(objectPath);
+             std::string certId = path.filename();
+             const boost::urls::url certURL = boost::urls::format(
+                 "/redfish/v1/Managers/{}/NetworkProtocol/HTTPS/Certificates/{}",
+@@ -1058,7 +1058,7 @@ inline void handleHTTPSCertificateGet(
+         "/redfish/v1/Managers/{}/NetworkProtocol/HTTPS/Certificates/{}",
+         BMCWEB_REDFISH_MANAGER_URI_NAME, certId);
+     std::string objPath =
+-        sdbusplus::message::object_path(certs::httpsObjectPath) / certId;
++        sdbusplus::object_path(certs::httpsObjectPath) / certId;
+     getCertificateProperties(asyncResp, objPath, certs::httpsServiceName,
+                              certId, certURL, "HTTPS Certificate");
+ }
+@@ -1138,7 +1138,7 @@ inline void handleLDAPCertificateCollectionPost(
+                 return;
+             }
+ 
+-            sdbusplus::message::object_path path(objectPath);
++            sdbusplus::object_path path(objectPath);
+             std::string certId = path.filename();
+             const boost::urls::url certURL = boost::urls::format(
+                 "/redfish/v1/AccountService/LDAP/Certificates/{}", certId);
+@@ -1165,7 +1165,7 @@ inline void handleLDAPCertificateGet(
+     const boost::urls::url certURL = boost::urls::format(
+         "/redfish/v1/AccountService/LDAP/Certificates/{}", id);
+     std::string objPath =
+-        sdbusplus::message::object_path(certs::ldapObjectPath) / id;
++        sdbusplus::object_path(certs::ldapObjectPath) / id;
+     getCertificateProperties(asyncResp, objPath, certs::ldapServiceName, id,
+                              certURL, "LDAP Certificate");
+ }
+@@ -1181,7 +1181,7 @@ inline void handleLDAPCertificateDelete(
+ 
+     BMCWEB_LOG_DEBUG("Delete LDAP Certificate ID={}", id);
+     std::string objPath =
+-        sdbusplus::message::object_path(certs::ldapObjectPath) / id;
++        sdbusplus::object_path(certs::ldapObjectPath) / id;
+ 
+     deleteCertificate(asyncResp, certs::ldapServiceName, objPath);
+ }
+@@ -1277,7 +1277,7 @@ inline void handleTrustStoreCertificateCollectionPost(
+                 return;
+             }
+ 
+-            sdbusplus::message::object_path path(objectPath);
++            sdbusplus::object_path path(objectPath);
+             std::string certId = path.filename();
+             const boost::urls::url certURL = boost::urls::format(
+                 "/redfish/v1/Managers/{}/Truststore/Certificates/{}",
+@@ -1313,7 +1313,7 @@ inline void handleTrustStoreCertificateGet(
+         "/redfish/v1/Managers/{}/Truststore/Certificates/{}",
+         BMCWEB_REDFISH_MANAGER_URI_NAME, certId);
+     std::string objPath =
+-        sdbusplus::message::object_path(certs::authorityObjectPath) / certId;
++        sdbusplus::object_path(certs::authorityObjectPath) / certId;
+     getCertificateProperties(asyncResp, objPath, certs::authorityServiceName,
+                              certId, certURL, "TrustStore Certificate");
+ }
+@@ -1336,7 +1336,7 @@ inline void handleTrustStoreCertificateDelete(
+ 
+     BMCWEB_LOG_DEBUG("Delete TrustStore Certificate ID={}", certId);
+     std::string objPath =
+-        sdbusplus::message::object_path(certs::authorityObjectPath) / certId;
++        sdbusplus::object_path(certs::authorityObjectPath) / certId;
+ 
+     deleteCertificate(asyncResp, certs::authorityServiceName, objPath);
+ }
+diff --git a/redfish-core/lib/chassis.hpp b/redfish-core/lib/chassis.hpp
+index 64885e1d..960b0127 100644
+--- a/redfish-core/lib/chassis.hpp
++++ b/redfish-core/lib/chassis.hpp
+@@ -109,7 +109,7 @@ inline chassis::ChassisType translateChassisTypeToRedfish(
+  * @return None.
+  */
+ inline void getStorageLink(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+-                           const sdbusplus::message::object_path& path)
++                           const sdbusplus::object_path& path)
+ {
+     dbus::utility::getProperty<std::vector<std::string>>(
+         "xyz.openbmc_project.ObjectMapper", (path / "storage").str,
+@@ -126,7 +126,7 @@ inline void getStorageLink(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+             for (const std::string& storagePath : storageList)
+             {
+                 std::string id =
+-                    sdbusplus::message::object_path(storagePath).filename();
++                    sdbusplus::object_path(storagePath).filename();
+                 if (id.empty())
+                 {
+                     continue;
+@@ -286,7 +286,7 @@ inline void getChassisContainedBy(
+         return;
+     }
+ 
+-    sdbusplus::message::object_path upstreamChassisPath(
++    sdbusplus::object_path upstreamChassisPath(
+         upstreamChassisPaths[0]);
+     std::string upstreamChassis = upstreamChassisPath.filename();
+     if (upstreamChassis.empty())
+@@ -326,7 +326,7 @@ inline void getChassisContains(
+     }
+     for (const auto& p : downstreamChassisPaths)
+     {
+-        sdbusplus::message::object_path downstreamChassisPath(p);
++        sdbusplus::object_path downstreamChassisPath(p);
+         std::string downstreamChassis = downstreamChassisPath.filename();
+         if (downstreamChassis.empty())
+         {
+@@ -350,13 +350,13 @@ inline void getChassisConnectivity(
+ 
+     dbus::utility::getAssociatedSubTreePaths(
+         chassisPath + "/contained_by",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/inventory"), 0,
++        sdbusplus::object_path("/xyz/openbmc_project/inventory"), 0,
+         chassisInterfaces,
+         std::bind_front(getChassisContainedBy, asyncResp, chassisId));
+ 
+     dbus::utility::getAssociatedSubTreePaths(
+         chassisPath + "/containing",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/inventory"), 0,
++        sdbusplus::object_path("/xyz/openbmc_project/inventory"), 0,
+         chassisInterfaces,
+         std::bind_front(getChassisContains, asyncResp, chassisId));
+ }
+@@ -566,7 +566,7 @@ inline void handleChassisGetSubTree(
+         const std::vector<std::pair<std::string, std::vector<std::string>>>&
+             connectionNames = object.second;
+ 
+-        sdbusplus::message::object_path objPath(path);
++        sdbusplus::object_path objPath(path);
+         if (objPath.filename() != chassisId)
+         {
+             continue;
+@@ -807,7 +807,7 @@ inline void handleChassisPatch(
+                     std::pair<std::string, std::vector<std::string>>>&
+                     connectionNames = object.second;
+ 
+-                sdbusplus::message::object_path objPath(path);
++                sdbusplus::object_path objPath(path);
+                 if (objPath.filename() != chassisId)
+                 {
+                     continue;
+diff --git a/redfish-core/lib/ethernet.hpp b/redfish-core/lib/ethernet.hpp
+index 11af9bce..6104ceb1 100644
+--- a/redfish-core/lib/ethernet.hpp
++++ b/redfish-core/lib/ethernet.hpp
+@@ -414,12 +414,12 @@ inline bool extractEthernetInterfaceData(
+                 }
+             }
+ 
+-            sdbusplus::message::object_path path(
++            sdbusplus::object_path path(
+                 "/xyz/openbmc_project/network");
+-            sdbusplus::message::object_path dhcp4Path =
++            sdbusplus::object_path dhcp4Path =
+                 path / ethifaceId / "dhcp4";
+ 
+-            if (sdbusplus::message::object_path(objpath.first) == dhcp4Path)
++            if (sdbusplus::object_path(objpath.first) == dhcp4Path)
+             {
+                 if (ifacePair.first ==
+                     "xyz.openbmc_project.Network.DHCPConfiguration")
+@@ -466,10 +466,10 @@ inline bool extractEthernetInterfaceData(
+                 }
+             }
+ 
+-            sdbusplus::message::object_path dhcp6Path =
++            sdbusplus::object_path dhcp6Path =
+                 path / ethifaceId / "dhcp6";
+ 
+-            if (sdbusplus::message::object_path(objpath.first) == dhcp6Path)
++            if (sdbusplus::object_path(objpath.first) == dhcp6Path)
+             {
+                 if (ifacePair.first ==
+                     "xyz.openbmc_project.Network.DHCPConfiguration")
+@@ -745,7 +745,7 @@ inline void updateIPv4DefaultGateway(
+ {
+     setDbusProperty(
+         asyncResp, "Gateway", "xyz.openbmc_project.Network",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/network") /
++        sdbusplus::object_path("/xyz/openbmc_project/network") /
+             ifaceId,
+         "xyz.openbmc_project.Network.EthernetInterface", "DefaultGateway",
+         gateway);
+@@ -909,7 +909,7 @@ inline void createIPv6(const std::string& ifaceId, uint8_t prefixLength,
+                        const std::string& address,
+                        const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     path /= ifaceId;
+ 
+     auto createIpHandler =
+@@ -949,7 +949,7 @@ inline void deleteIPv6Gateway(
+     std::string_view ifaceId, std::string_view gatewayId,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     path /= ifaceId;
+     path /= gatewayId;
+     dbus::utility::async_method_call(
+@@ -977,7 +977,7 @@ inline void createIPv6DefaultGateway(
+     std::string_view ifaceId, const std::string& gateway,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     path /= ifaceId;
+     auto createIpHandler = [asyncResp](const boost::system::error_code& ec) {
+         if (ec)
+@@ -1008,7 +1008,7 @@ inline void deleteAndCreateIPv6DefaultGateway(
+     const std::string& gateway,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     path /= ifaceId;
+     path /= gatewayId;
+     dbus::utility::async_method_call(
+@@ -1130,7 +1130,7 @@ template <typename CallbackFunc>
+ void getEthernetIfaceData(const std::string& ethifaceId,
+                           CallbackFunc&& callback)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Network", path,
+         [ethifaceId{std::string{ethifaceId}},
+@@ -1188,7 +1188,7 @@ void getEthernetIfaceData(const std::string& ethifaceId,
+ template <typename CallbackFunc>
+ void getEthernetIfaceList(CallbackFunc&& callback)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Network", path,
+         [callback = std::forward<CallbackFunc>(callback)](
+@@ -1247,7 +1247,7 @@ inline void handleHostnamePatch(
+     }
+     setDbusProperty(
+         asyncResp, "HostName", "xyz.openbmc_project.Network",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/network/config"),
++        sdbusplus::object_path("/xyz/openbmc_project/network/config"),
+         "xyz.openbmc_project.Network.SystemConfiguration", "HostName",
+         hostname);
+ }
+@@ -1256,7 +1256,7 @@ inline void handleMTUSizePatch(
+     const std::string& ifaceId, const size_t mtuSize,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path objPath("/xyz/openbmc_project/network");
++    sdbusplus::object_path objPath("/xyz/openbmc_project/network");
+     objPath /= ifaceId;
+     setDbusProperty(asyncResp, "MTUSize", "xyz.openbmc_project.Network",
+                     objPath, "xyz.openbmc_project.Network.EthernetInterface",
+@@ -1270,7 +1270,7 @@ inline void handleDomainnamePatch(
+     std::vector<std::string> vectorDomainname = {domainname};
+     setDbusProperty(
+         asyncResp, "FQDN", "xyz.openbmc_project.Network",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/network") /
++        sdbusplus::object_path("/xyz/openbmc_project/network") /
+             ifaceId,
+         "xyz.openbmc_project.Network.EthernetInterface", "DomainName",
+         vectorDomainname);
+@@ -1341,7 +1341,7 @@ inline void handleMACAddressPatch(
+ {
+     setDbusProperty(
+         asyncResp, "MACAddress", "xyz.openbmc_project.Network",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/network") /
++        sdbusplus::object_path("/xyz/openbmc_project/network") /
+             ifaceId,
+         "xyz.openbmc_project.Network.MACAddress", "MACAddress", macAddress);
+ }
+@@ -1355,7 +1355,7 @@ inline void setDHCPEnabled(const std::string& ifaceId,
+         getDhcpEnabledEnumeration(v4Value, v6Value, slaacEnabled);
+     setDbusProperty(
+         asyncResp, "DHCPv4", "xyz.openbmc_project.Network",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/network") /
++        sdbusplus::object_path("/xyz/openbmc_project/network") /
+             ifaceId,
+         "xyz.openbmc_project.Network.EthernetInterface", propertyName, dhcp);
+ }
+@@ -1372,7 +1372,7 @@ inline void setDHCPConfig(const std::string& propertyName, const bool& value,
+ {
+     BMCWEB_LOG_DEBUG("{} = {}", propertyName, value);
+     std::string redfishPropertyName;
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network/");
++    sdbusplus::object_path path("/xyz/openbmc_project/network/");
+     path /= ethifaceId;
+ 
+     if (type == NetworkType::dhcp4)
+@@ -1395,7 +1395,7 @@ inline void handleSLAACAutoConfigPatch(
+     const std::string& ifaceId, bool ipv6AutoConfigEnabled,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     path /= ifaceId;
+     setDbusProperty(asyncResp,
+                     "StatelessAddressAutoConfig/IPv6AutoConfigEnabled",
+@@ -1798,7 +1798,7 @@ inline void handleStaticNameServersPatch(
+ {
+     setDbusProperty(
+         asyncResp, "StaticNameServers", "xyz.openbmc_project.Network",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/network") /
++        sdbusplus::object_path("/xyz/openbmc_project/network") /
+             ifaceId,
+         "xyz.openbmc_project.Network.EthernetInterface", "StaticNameServers",
+         updatedStaticNameServers);
+@@ -2515,7 +2515,7 @@ inline void requestEthernetInterfacesRoutes(App& app)
+                             setDbusProperty(
+                                 asyncResp, "InterfaceEnabled",
+                                 "xyz.openbmc_project.Network",
+-                                sdbusplus::message::object_path(
++                                sdbusplus::object_path(
+                                     "/xyz/openbmc_project/network") /
+                                     ifaceId,
+                                 "xyz.openbmc_project.Network.EthernetInterface",
+diff --git a/redfish-core/lib/event_service.hpp b/redfish-core/lib/event_service.hpp
+index a9093b3b..6dcfbfd7 100644
+--- a/redfish-core/lib/event_service.hpp
++++ b/redfish-core/lib/event_service.hpp
+@@ -248,7 +248,7 @@ inline void doSubscriptionCollection(
+     nlohmann::json& memberArray = asyncResp->res.jsonValue["Members"];
+     for (const auto& objpath : resp)
+     {
+-        sdbusplus::message::object_path path(objpath.first);
++        sdbusplus::object_path path(objpath.first);
+         const std::string snmpId = path.filename();
+         if (snmpId.empty())
+         {
+diff --git a/redfish-core/lib/fabric_adapters.hpp b/redfish-core/lib/fabric_adapters.hpp
+index acd6d8f9..3a41c620 100644
+--- a/redfish-core/lib/fabric_adapters.hpp
++++ b/redfish-core/lib/fabric_adapters.hpp
+@@ -213,7 +213,7 @@ inline void afterGetValidFabricAdapterPath(
+     for (const auto& [adapterPath, serviceMap] : subtree)
+     {
+         std::string fabricAdapterName =
+-            sdbusplus::message::object_path(adapterPath).filename();
++            sdbusplus::object_path(adapterPath).filename();
+         if (fabricAdapterName == adapterId)
+         {
+             fabricAdapterPath = adapterPath;
+diff --git a/redfish-core/lib/fan.hpp b/redfish-core/lib/fan.hpp
+index 7c4b4a05..548d03c6 100644
+--- a/redfish-core/lib/fan.hpp
++++ b/redfish-core/lib/fan.hpp
+@@ -47,7 +47,7 @@ inline void updateFanList(
+     for (const std::string& fanPath : fanPaths)
+     {
+         std::string fanName =
+-            sdbusplus::message::object_path(fanPath).filename();
++            sdbusplus::object_path(fanPath).filename();
+         if (fanName.empty())
+         {
+             continue;
+@@ -69,12 +69,12 @@ inline void getFanPaths(
+     const std::function<void(const dbus::utility::MapperGetSubTreePathsResponse&
+                                  fanPaths)>& callback)
+ {
+-    sdbusplus::message::object_path endpointPath{validChassisPath};
++    sdbusplus::object_path endpointPath{validChassisPath};
+     endpointPath /= "cooled_by";
+ 
+     dbus::utility::getAssociatedSubTreePaths(
+         endpointPath,
+-        sdbusplus::message::object_path("/xyz/openbmc_project/inventory"), 0,
++        sdbusplus::object_path("/xyz/openbmc_project/inventory"), 0,
+         fanInterface,
+         [asyncResp, callback](
+             const boost::system::error_code& ec,
+@@ -176,7 +176,7 @@ inline void requestRoutesFanCollection(App& app)
+ 
+ inline bool checkFanId(const std::string& fanPath, const std::string& fanId)
+ {
+-    std::string fanName = sdbusplus::message::object_path(fanPath).filename();
++    std::string fanName = sdbusplus::object_path(fanPath).filename();
+ 
+     return !(fanName.empty() || fanName != fanId);
+ }
+diff --git a/redfish-core/lib/hypervisor_system.hpp b/redfish-core/lib/hypervisor_system.hpp
+index 03b1f120..ffff322d 100644
+--- a/redfish-core/lib/hypervisor_system.hpp
++++ b/redfish-core/lib/hypervisor_system.hpp
+@@ -328,7 +328,7 @@ template <typename CallbackFunc>
+ void getHypervisorIfaceData(const std::string& ethIfaceId,
+                             CallbackFunc&& callback)
+ {
+-    sdbusplus::message::object_path path("/");
++    sdbusplus::object_path path("/");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Settings", path,
+         [ethIfaceId{std::string{ethIfaceId}},
+@@ -417,7 +417,7 @@ inline void setHypervisorIPv4Gateway(
+ 
+     setDbusProperty(asyncResp, "IPv4StaticAddresses/1/Gateway",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/network/hypervisor"),
+                     "xyz.openbmc_project.Network.SystemConfiguration",
+                     "DefaultGateway", gateway);
+@@ -507,7 +507,7 @@ inline void setDHCPEnabled(const std::string& ifaceId, bool ipv4DHCPEnabled,
+ 
+     setDbusProperty(
+         asyncResp, "DHCPv4/DHCPEnabled", "xyz.openbmc_project.Settings",
+-        sdbusplus::message::object_path(
++        sdbusplus::object_path(
+             "/xyz/openbmc_project/network/hypervisor") /
+             ifaceId,
+         "xyz.openbmc_project.Network.EthernetInterface", "DHCPEnabled", dhcp);
+@@ -611,7 +611,7 @@ inline void handleHypervisorHostnamePatch(
+ 
+     asyncResp->res.jsonValue["HostName"] = hostName;
+     setDbusProperty(asyncResp, "HostName", "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/network/hypervisor"),
+                     "xyz.openbmc_project.Network.SystemConfiguration",
+                     "HostName", hostName);
+@@ -664,7 +664,7 @@ inline void handleHypervisorEthernetInterfaceCollectionGet(
+             ifaceArray = nlohmann::json::array();
+             for (const std::string& iface : ifaceList)
+             {
+-                sdbusplus::message::object_path path(iface);
++                sdbusplus::object_path path(iface);
+                 std::string name = path.filename();
+                 if (name.empty())
+                 {
+@@ -925,7 +925,7 @@ inline void handleHypervisorSystemResetPost(
+ 
+     setDbusPropertyAction(
+         asyncResp, "xyz.openbmc_project.State.Hypervisor",
+-        sdbusplus::message::object_path(
++        sdbusplus::object_path(
+             "/xyz/openbmc_project/state/hypervisor0"),
+         "xyz.openbmc_project.State.Host", "RequestedHostTransition",
+         "ResetType", "ComputerSystem.Reset", command);
+diff --git a/redfish-core/lib/led.hpp b/redfish-core/lib/led.hpp
+index b74dc4d5..e316d027 100644
+--- a/redfish-core/lib/led.hpp
++++ b/redfish-core/lib/led.hpp
+@@ -147,7 +147,7 @@ inline void setIndicatorLedState(
+             setDbusProperty(
+                 asyncResp, "IndicatorLED",
+                 "xyz.openbmc_project.LED.GroupManager",
+-                sdbusplus::message::object_path(
++                sdbusplus::object_path(
+                     "/xyz/openbmc_project/led/groups/enclosure_identify"),
+                 "xyz.openbmc_project.Led.Group", "Asserted", ledBlinkng);
+         });
+@@ -236,7 +236,7 @@ inline void setSystemLocationIndicatorActive(
+                 setDbusProperty(
+                     asyncResp, "LocationIndicatorActive",
+                     "xyz.openbmc_project.LED.GroupManager",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/led/groups/enclosure_identify"),
+                     "xyz.openbmc_project.Led.Group", "Asserted", ledState);
+             }
+@@ -291,11 +291,11 @@ inline void getLedGroupPath(
+ {
+     static constexpr const char* ledObjectPath =
+         "/xyz/openbmc_project/led/groups";
+-    sdbusplus::message::object_path ledGroupAssociatedPath =
++    sdbusplus::object_path ledGroupAssociatedPath =
+         objPath + "/identifying";
+ 
+     dbus::utility::getAssociatedSubTree(
+-        ledGroupAssociatedPath, sdbusplus::message::object_path(ledObjectPath),
++        ledGroupAssociatedPath, sdbusplus::object_path(ledObjectPath),
+         0, ledGroupInterface,
+         [asyncResp, objPath, callback{std::move(callback)}](
+             const boost::system::error_code& ec,
+diff --git a/redfish-core/lib/log_services.hpp b/redfish-core/lib/log_services.hpp
+index fc2d88a2..dd997611 100644
+--- a/redfish-core/lib/log_services.hpp
++++ b/redfish-core/lib/log_services.hpp
+@@ -365,7 +365,7 @@ inline void getDumpEntryCollection(
+         return;
+     }
+ 
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/dump");
++    sdbusplus::object_path path("/xyz/openbmc_project/dump");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Dump.Manager", path,
+         [asyncResp, entriesPath,
+@@ -481,7 +481,7 @@ inline void getDumpEntryById(
+         return;
+     }
+ 
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/dump");
++    sdbusplus::object_path path("/xyz/openbmc_project/dump");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Dump.Manager", path,
+         [asyncResp, entryID, dumpType,
+@@ -673,7 +673,7 @@ inline void downloadEntryCallback(
+             return;
+         }
+         asyncResp->res.addHeader(
+-            boost::beast::http::field::content_transfer_encoding, "Base64");
++            "Content-Transfer-Encoding", "Base64");
+         return;
+     }
+     if (!asyncResp->res.openFd(fd))
+@@ -733,7 +733,7 @@ inline void downloadEventLogEntry(
+     }
+ 
+     std::string entryPath =
+-        sdbusplus::message::object_path("/xyz/openbmc_project/logging/entry") /
++        sdbusplus::object_path("/xyz/openbmc_project/logging/entry") /
+         entryID;
+ 
+     auto downloadEventLogEntryHandler =
+@@ -803,7 +803,7 @@ inline std::string getDumpEntryPath(const std::string& dumpPath)
+ inline void createDumpTaskCallback(
+     task::Payload&& payload,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+-    const sdbusplus::message::object_path& createdObjPath)
++    const sdbusplus::object_path& createdObjPath)
+ {
+     const std::string dumpPath = createdObjPath.parent_path().str;
+     const std::string dumpId = createdObjPath.filename();
+@@ -1030,7 +1030,7 @@ inline void createDump(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+         [asyncResp, payload(task::Payload(req)),
+          dumpPath](const boost::system::error_code& ec,
+                    const sdbusplus::message_t& msg,
+-                   const sdbusplus::message::object_path& objPath) mutable {
++                   const sdbusplus::object_path& objPath) mutable {
+             if (ec)
+             {
+                 BMCWEB_LOG_ERROR("CreateDump resp_handler got error {}", ec);
+@@ -1750,7 +1750,7 @@ inline void dBusEventLogEntryCollection(
+ 
+     // DBus implementation of EventLog/Entries
+     // Make call to Logging Service to find all log entry objects
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/logging");
++    sdbusplus::object_path path("/xyz/openbmc_project/logging");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Logging", path,
+         [asyncResp](const boost::system::error_code& ec,
+@@ -2839,7 +2839,7 @@ inline void requestRoutesCrashdumpEntryCollection(App& app)
+ 
+                     for (const std::string& path : resp)
+                     {
+-                        const sdbusplus::message::object_path objPath(path);
++                        const sdbusplus::object_path objPath(path);
+                         // Get the log ID
+                         std::string logID = objPath.filename();
+                         if (logID.empty())
+diff --git a/redfish-core/lib/managers.hpp b/redfish-core/lib/managers.hpp
+index c67cba3c..62324f11 100644
+--- a/redfish-core/lib/managers.hpp
++++ b/redfish-core/lib/managers.hpp
+@@ -416,7 +416,7 @@ inline void setActiveFirmwareImage(
+     std::string firmwareId = runningFirmwareTarget.substr(idPos);
+ 
+     // Make sure the image is valid before setting priority
+-    sdbusplus::message::object_path objPath("/xyz/openbmc_project/software");
++    sdbusplus::object_path objPath("/xyz/openbmc_project/software");
+     dbus::utility::getManagedObjects(
+         getBMCUpdateServiceName(), objPath,
+         [asyncResp, firmwareId, runningFirmwareTarget](
+diff --git a/redfish-core/lib/memory.hpp b/redfish-core/lib/memory.hpp
+index 59b473dd..9c9b51b7 100644
+--- a/redfish-core/lib/memory.hpp
++++ b/redfish-core/lib/memory.hpp
+@@ -742,7 +742,7 @@ inline void getDimmData(std::shared_ptr<bmcweb::AsyncResp> asyncResp,
+             bool found = false;
+             for (const auto& [rawPath, object] : subtree)
+             {
+-                sdbusplus::message::object_path path(rawPath);
++                sdbusplus::object_path path(rawPath);
+                 for (const auto& [service, interfaces] : object)
+                 {
+                     for (const auto& interface : interfaces)
+diff --git a/redfish-core/lib/metric_report_definition.hpp b/redfish-core/lib/metric_report_definition.hpp
+index 022e6252..b8fdc512 100644
+--- a/redfish-core/lib/metric_report_definition.hpp
++++ b/redfish-core/lib/metric_report_definition.hpp
+@@ -61,7 +61,7 @@ namespace telemetry
+ {
+ 
+ using ReadingParameters = std::vector<std::tuple<
+-    std::vector<std::tuple<sdbusplus::message::object_path, std::string>>,
++    std::vector<std::tuple<sdbusplus::object_path, std::string>>,
+     std::string, std::string, uint64_t>>;
+ 
+ inline bool verifyCommonErrors(crow::Response& res, const std::string& id,
+@@ -241,11 +241,11 @@ inline std::string toDbusReportUpdates(std::string_view redfishValue)
+ }
+ 
+ inline std::optional<nlohmann::json::array_t> getLinkedTriggers(
+-    std::span<const sdbusplus::message::object_path> triggerPaths)
++    std::span<const sdbusplus::object_path> triggerPaths)
+ {
+     nlohmann::json::array_t triggers;
+ 
+-    for (const sdbusplus::message::object_path& path : triggerPaths)
++    for (const sdbusplus::object_path& path : triggerPaths)
+     {
+         if (path.parent_path() !=
+             "/xyz/openbmc_project/Telemetry/Triggers/TelemetryService")
+@@ -283,7 +283,7 @@ inline void fillReportDefinition(
+     uint64_t appendLimit = 0;
+     uint64_t interval = 0;
+     bool enabled = false;
+-    std::vector<sdbusplus::message::object_path> triggers;
++    std::vector<sdbusplus::object_path> triggers;
+ 
+     const bool success = sdbusplus::unpackPropertiesNoThrow(
+         dbus_utils::UnpackErrorPrinter(), properties, "ReportingType",
+@@ -813,7 +813,7 @@ class AddReport
+         for (const auto& metric : args.metrics)
+         {
+             std::vector<
+-                std::tuple<sdbusplus::message::object_path, std::string>>
++                std::tuple<sdbusplus::object_path, std::string>>
+                 sensorParams;
+             sensorParams.reserve(metric.uris.size());
+ 
+@@ -871,13 +871,13 @@ class AddReport
+ };
+ 
+ inline std::optional<
+-    std::vector<std::tuple<sdbusplus::message::object_path, std::string>>>
++    std::vector<std::tuple<sdbusplus::object_path, std::string>>>
+     sensorPathToUri(
+         const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+         std::span<const std::string> uris,
+         const std::map<std::string, std::string>& metricPropertyToDbusPaths)
+ {
+-    std::vector<std::tuple<sdbusplus::message::object_path, std::string>>
++    std::vector<std::tuple<sdbusplus::object_path, std::string>>
+         result;
+ 
+     for (const std::string& uri : uris)
+@@ -943,7 +943,7 @@ inline void setReadingParams(
+         std::span<const std::string> newUris = readingParamsUris[index];
+ 
+         const std::optional<std::vector<
+-            std::tuple<sdbusplus::message::object_path, std::string>>>
++            std::tuple<sdbusplus::object_path, std::string>>>
+             readingParam =
+                 sensorPathToUri(asyncResp, newUris, metricPropertyToDbusPaths);
+ 
+@@ -952,7 +952,7 @@ inline void setReadingParams(
+             return;
+         }
+ 
+-        for (const std::tuple<sdbusplus::message::object_path, std::string>&
++        for (const std::tuple<sdbusplus::object_path, std::string>&
+                  value : *readingParam)
+         {
+             std::get<0>(readingParams[index]).emplace_back(value);
+@@ -1006,7 +1006,7 @@ class UpdateMetrics
+ 
+     void emplace(
+         std::span<
+-            const std::tuple<sdbusplus::message::object_path, std::string>>
++            const std::tuple<sdbusplus::object_path, std::string>>
+             pathAndUri,
+         const AddReportArgs::MetricArgs& metricArgs)
+     {
+@@ -1267,7 +1267,7 @@ inline void setReportMetrics(
+ 
+                 AddReportArgs::MetricArgs metricArgs;
+                 std::vector<
+-                    std::tuple<sdbusplus::message::object_path, std::string>>
++                    std::tuple<sdbusplus::object_path, std::string>>
+                     pathAndUri;
+ 
+                 if (index < readingParams.size())
+diff --git a/redfish-core/lib/network_protocol.hpp b/redfish-core/lib/network_protocol.hpp
+index 03117b37..6c6b00d7 100644
+--- a/redfish-core/lib/network_protocol.hpp
++++ b/redfish-core/lib/network_protocol.hpp
+@@ -187,7 +187,7 @@ void waitOpenocdStatus(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+ template <typename CallbackFunc>
+ void getEthernetIfaceData(CallbackFunc&& callback)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/network");
++    sdbusplus::object_path path("/xyz/openbmc_project/network");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Network", path,
+         [callback = std::forward<CallbackFunc>(callback)](
+@@ -572,7 +572,7 @@ inline void getNTPProtocolEnabled(
+ 
+ inline std::string encodeServiceObjectPath(std::string_view serviceName)
+ {
+-    sdbusplus::message::object_path objPath(
++    sdbusplus::object_path objPath(
+         "/xyz/openbmc_project/control/service");
+     objPath /= serviceName;
+     return objPath.str;
+diff --git a/redfish-core/lib/openbmc/openbmc_managers.hpp b/redfish-core/lib/openbmc/openbmc_managers.hpp
+index 7e78cc55..d5297084 100644
+--- a/redfish-core/lib/openbmc/openbmc_managers.hpp
++++ b/redfish-core/lib/openbmc/openbmc_managers.hpp
+@@ -58,7 +58,7 @@ inline void asyncPopulatePid(
+     const std::vector<std::string>& supportedProfiles,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path objPath(path);
++    sdbusplus::object_path objPath(path);
+     dbus::utility::getManagedObjects(
+         connection, objPath,
+         [asyncResp, currentProfile, supportedProfiles](
+@@ -1147,7 +1147,7 @@ struct SetPIDValues : std::enable_shared_from_this<SetPIDValues>
+ 
+         // todo(james): might make sense to do a mapper call here if this
+         // interface gets more traction
+-        sdbusplus::message::object_path objPath(
++        sdbusplus::object_path objPath(
+             "/xyz/openbmc_project/inventory");
+         dbus::utility::getManagedObjects(
+             "xyz.openbmc_project.EntityManager", objPath,
+diff --git a/redfish-core/lib/pcie.hpp b/redfish-core/lib/pcie.hpp
+index 11b1e428..b46db127 100644
+--- a/redfish-core/lib/pcie.hpp
++++ b/redfish-core/lib/pcie.hpp
+@@ -62,7 +62,7 @@ inline void handlePCIeDevicePath(
+     for (const std::string& pcieDevicePath : pcieDevicePaths)
+     {
+         std::string pciecDeviceName =
+-            sdbusplus::message::object_path(pcieDevicePath).filename();
++            sdbusplus::object_path(pcieDevicePath).filename();
+         if (pciecDeviceName.empty() || pciecDeviceName != pcieDeviceId)
+         {
+             continue;
+@@ -232,7 +232,7 @@ inline void getPCIeDeviceSlotPath(
+ {
+     std::string associationPath = pcieDevicePath + "/contained_by";
+     dbus::utility::getAssociatedSubTreePaths(
+-        associationPath, sdbusplus::message::object_path(inventoryPath), 0,
++        associationPath, sdbusplus::object_path(inventoryPath), 0,
+         pcieSlotInterface,
+         [callback = std::move(callback), asyncResp, pcieDevicePath](
+             const boost::system::error_code& ec,
+diff --git a/redfish-core/lib/pcie_slots.hpp b/redfish-core/lib/pcie_slots.hpp
+index e658e3c2..55aacfab 100644
+--- a/redfish-core/lib/pcie_slots.hpp
++++ b/redfish-core/lib/pcie_slots.hpp
+@@ -154,7 +154,7 @@ inline void onMapperAssociationDone(
+         return;
+     }
+ 
+-    sdbusplus::message::object_path path(pcieSlotChassis[0]);
++    sdbusplus::object_path path(pcieSlotChassis[0]);
+     std::string chassisName = path.filename();
+     if (chassisName != chassisID)
+     {
+@@ -204,7 +204,7 @@ inline void onMapperSubtreeDone(
+         for (const auto& connectionInterfacePair : pathServicePair.second)
+         {
+             const std::string& connectionName = connectionInterfacePair.first;
+-            sdbusplus::message::object_path pcieSlotAssociationPath(
++            sdbusplus::object_path pcieSlotAssociationPath(
+                 pcieSlotPath);
+             pcieSlotAssociationPath /= "chassis";
+ 
+diff --git a/redfish-core/lib/phytium/phytium_fan_control.hpp b/redfish-core/lib/phytium/phytium_fan_control.hpp
+index 4bc2e21a..defc68ea 100644
+--- a/redfish-core/lib/phytium/phytium_fan_control.hpp
++++ b/redfish-core/lib/phytium/phytium_fan_control.hpp
+@@ -102,7 +102,7 @@ inline void getFanZonesInfo(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+                 sdbusplus::asio::getAllProperties(
+                     *crow::connections::systemBus,
+                     "xyz.openbmc_project.Control.Thermal",
+-                    sdbusplus::message::object_path(thermal),
++                    sdbusplus::object_path(thermal),
+                     "xyz.openbmc_project.Control.ThermalMode",
+                     [asyncResp, &item,
+                      zone = std::filesystem::path(thermal).filename().string()](
+diff --git a/redfish-core/lib/phytium/ras_cper_log_services.hpp b/redfish-core/lib/phytium/ras_cper_log_services.hpp
+index a0875be9..7c655907 100644
+--- a/redfish-core/lib/phytium/ras_cper_log_services.hpp
++++ b/redfish-core/lib/phytium/ras_cper_log_services.hpp
+@@ -190,7 +190,7 @@ inline void getFaultDumpOverviewById(nlohmann::json& thisEntry,
+ inline void getRasLogDumpEntryCollection(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/dump");
++    sdbusplus::object_path path("/xyz/openbmc_project/dump");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.Dump.Manager", path,
+         [asyncResp](const boost::system::error_code ec,
+diff --git a/redfish-core/lib/power.hpp b/redfish-core/lib/power.hpp
+index 0a2a8947..1aece5a8 100644
+--- a/redfish-core/lib/power.hpp
++++ b/redfish-core/lib/power.hpp
+@@ -60,7 +60,7 @@ inline void setThermalEnabled(
+             {
+                 setDbusProperty(sensorsAsyncResp->asyncResp, "Thermal",
+                                 "xyz.openbmc_project.Control.Thermal",
+-                                sdbusplus::message::object_path(thermal),
++                                sdbusplus::object_path(thermal),
+                                 "xyz.openbmc_project.Control.ThermalMode",
+                                 "Enabled", enabled);
+             }
+@@ -83,7 +83,7 @@ inline void afterGetPowerCapEnable(
+     {
+         setDbusProperty(sensorsAsyncResp->asyncResp, "PowerControl",
+                         "xyz.openbmc_project.Settings",
+-                        sdbusplus::message::object_path(
++                        sdbusplus::object_path(
+                             "/xyz/openbmc_project/control/host0/power_cap"),
+                         "xyz.openbmc_project.Control.Power.Cap",
+                         "PowerCapEnable", true);
+@@ -92,7 +92,7 @@ inline void afterGetPowerCapEnable(
+ 
+     setDbusProperty(sensorsAsyncResp->asyncResp, "PowerControl",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/control/host0/power_cap"),
+                     "xyz.openbmc_project.Control.Power.Cap", "PowerCap",
+                     valueToSet);
+@@ -126,7 +126,7 @@ inline void afterGetChassisPath(
+     {
+         setDbusProperty(sensorsAsyncResp->asyncResp, "PowerControl",
+                         "xyz.openbmc_project.Settings",
+-                        sdbusplus::message::object_path(
++                        sdbusplus::object_path(
+                             "/xyz/openbmc_project/control/host0/power_cap"),
+                         "xyz.openbmc_project.Control.Power.Cap",
+                         "PowerCapEnable", false);
+diff --git a/redfish-core/lib/power_supply.hpp b/redfish-core/lib/power_supply.hpp
+index b7b729d9..5c5bdb62 100644
+--- a/redfish-core/lib/power_supply.hpp
++++ b/redfish-core/lib/power_supply.hpp
+@@ -50,7 +50,7 @@ inline void updatePowerSupplyList(
+     for (const std::string& powerSupplyPath : powerSupplyPaths)
+     {
+         std::string powerSupplyName =
+-            sdbusplus::message::object_path(powerSupplyPath).filename();
++            sdbusplus::object_path(powerSupplyPath).filename();
+         if (powerSupplyName.empty())
+         {
+             continue;
+@@ -190,7 +190,7 @@ inline void afterGetValidPowerSupplyPath(
+     }
+     for (const auto& [objectPath, service] : subtree)
+     {
+-        sdbusplus::message::object_path path(objectPath);
++        sdbusplus::object_path path(objectPath);
+         if (path.filename() == powerSupplyId)
+         {
+             callback(path, service.begin()->first);
+diff --git a/redfish-core/lib/processor.hpp b/redfish-core/lib/processor.hpp
+index 264915aa..50d6f831 100644
+--- a/redfish-core/lib/processor.hpp
++++ b/redfish-core/lib/processor.hpp
+@@ -303,7 +303,7 @@ inline void getCpuDataByService(
+ {
+     BMCWEB_LOG_DEBUG("Get available system cpu resources by service.");
+ 
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/inventory");
++    sdbusplus::object_path path("/xyz/openbmc_project/inventory");
+     dbus::utility::getManagedObjects(
+         service, path,
+         [cpuId, service, objPath, asyncResp{std::move(asyncResp)}](
+@@ -682,7 +682,7 @@ inline void getCpuConfigData(
+ 
+             nlohmann::json& json = asyncResp->res.jsonValue;
+ 
+-            const sdbusplus::message::object_path* appliedConfig = nullptr;
++            const sdbusplus::object_path* appliedConfig = nullptr;
+             const bool* baseSpeedPriorityEnabled = nullptr;
+ 
+             const bool success = sdbusplus::unpackPropertiesNoThrow(
+@@ -1112,7 +1112,7 @@ inline void patchAppliedOperatingConfig(
+     // Strip the expectedPrefix from the config URI to get the "filename", and
+     // append to the CPU's path.
+     std::string configBaseName = appliedConfigUri.substr(expectedPrefix.size());
+-    sdbusplus::message::object_path configPath(cpuObjectPath);
++    sdbusplus::object_path configPath(cpuObjectPath);
+     configPath /= configBaseName;
+ 
+     BMCWEB_LOG_INFO("Setting config to {}", configPath.str);
+diff --git a/redfish-core/lib/redfish_sessions.hpp b/redfish-core/lib/redfish_sessions.hpp
+index b50d809d..dcb201fc 100644
+--- a/redfish-core/lib/redfish_sessions.hpp
++++ b/redfish-core/lib/redfish_sessions.hpp
+@@ -336,7 +336,7 @@ inline void handleSessionCollectionPost(
+                     return;
+                 }
+ 
+-                sdbusplus::message::object_path userPath(
++                sdbusplus::object_path userPath(
+                     "/xyz/openbmc_project/user");
+                 userPath /= username;
+                 sdbusplus::asio::getProperty<uint16_t>(
+diff --git a/redfish-core/lib/redfish_util.hpp b/redfish-core/lib/redfish_util.hpp
+index ec905dd8..4131aa92 100644
+--- a/redfish-core/lib/redfish_util.hpp
++++ b/redfish-core/lib/redfish_util.hpp
+@@ -57,8 +57,8 @@ enum NetworkProtocolListenResponseElements
+  */
+ using UnitStruct =
+     std::tuple<std::string, std::string, std::string, std::string, std::string,
+-               std::string, sdbusplus::message::object_path, uint32_t,
+-               std::string, sdbusplus::message::object_path>;
++               std::string, sdbusplus::object_path, uint32_t,
++               std::string, sdbusplus::object_path>;
+ 
+ template <typename CallbackFunc>
+ void getMainChassisId(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+diff --git a/redfish-core/lib/sensors.hpp b/redfish-core/lib/sensors.hpp
+index 781a41cf..7565347a 100644
+--- a/redfish-core/lib/sensors.hpp
++++ b/redfish-core/lib/sensors.hpp
+@@ -434,7 +434,7 @@ void getChassis(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+             const std::string* chassisPath = nullptr;
+             for (const std::string& chassis : chassisPaths)
+             {
+-                sdbusplus::message::object_path path(chassis);
++                sdbusplus::object_path path(chassis);
+                 std::string chassisName = path.filename();
+                 if (chassisName.empty())
+                 {
+@@ -604,7 +604,7 @@ inline void populateFanRedundancy(
+                                     return;
+                                 }
+ 
+-                                sdbusplus::message::object_path objectPath(
++                                sdbusplus::object_path objectPath(
+                                     path);
+                                 std::string name = objectPath.filename();
+                                 if (name.empty())
+@@ -636,7 +636,7 @@ inline void populateFanRedundancy(
+                                         .jsonValue["Fans"];
+                                 for (const std::string& item : *collection)
+                                 {
+-                                    sdbusplus::message::object_path itemPath(
++                                    sdbusplus::object_path itemPath(
+                                         item);
+                                     std::string itemName = itemPath.filename();
+                                     if (itemName.empty())
+@@ -1001,7 +1001,7 @@ void getInventoryItemsData(
+         const std::string& invConnection = *it;
+ 
+         // Get all object paths and their interfaces for current connection
+-        sdbusplus::message::object_path path("/xyz/openbmc_project/inventory");
++        sdbusplus::object_path path("/xyz/openbmc_project/inventory");
+         dbus::utility::getManagedObjects(
+             invConnection, path,
+             [sensorsAsyncResp, inventoryItems, invConnections,
+@@ -1157,7 +1157,7 @@ void getInventoryItemAssociations(
+     BMCWEB_LOG_DEBUG("getInventoryItemAssociations enter");
+ 
+     // Call GetManagedObjects on the ObjectMapper to get all associations
+-    sdbusplus::message::object_path path("/");
++    sdbusplus::object_path path("/");
+     dbus::utility::getManagedObjects(
+         "xyz.openbmc_project.ObjectMapper", path,
+         [callback = std::forward<Callback>(callback), sensorsAsyncResp,
+@@ -1852,7 +1852,7 @@ inline void getSensorData(
+     // Get managed objects from all services exposing sensors
+     for (const std::string& connection : connections)
+     {
+-        sdbusplus::message::object_path sensorPath(
++        sdbusplus::object_path sensorPath(
+             "/xyz/openbmc_project/sensors");
+         dbus::utility::getManagedObjects(
+             connection, sensorPath,
+@@ -2142,7 +2142,7 @@ inline bool findSensorNameUsingSensorPath(
+ {
+     for (const auto& chassisSensor : sensorsList)
+     {
+-        sdbusplus::message::object_path path(chassisSensor);
++        sdbusplus::object_path path(chassisSensor);
+         std::string thisSensorName = path.filename();
+         if (thisSensorName.empty())
+         {
+@@ -2251,7 +2251,7 @@ inline void setSensorsOverride(
+             }
+             for (const auto& item : objectsWithConnection)
+             {
+-                sdbusplus::message::object_path path(item.first);
++                sdbusplus::object_path path(item.first);
+                 std::string sensorName = path.filename();
+                 if (sensorName.empty())
+                 {
+@@ -2341,7 +2341,7 @@ inline void getChassisCallback(
+     {
+         BMCWEB_LOG_DEBUG("Adding sensor: {}", sensor);
+ 
+-        sdbusplus::message::object_path path(sensor);
++        sdbusplus::object_path path(sensor);
+         std::string sensorName = path.filename();
+         if (sensorName.empty())
+         {
+@@ -2424,7 +2424,7 @@ inline void getSensorFromDbus(
+                 messages::internalError(asyncResp->res);
+                 return;
+             }
+-            sdbusplus::message::object_path path(sensorPath);
++            sdbusplus::object_path path(sensorPath);
+             std::string name = path.filename();
+             path = path.parent_path();
+             std::string type = path.filename();
+diff --git a/redfish-core/lib/storage.hpp b/redfish-core/lib/storage.hpp
+index a7243a09..6fa8aa8b 100644
+--- a/redfish-core/lib/storage.hpp
++++ b/redfish-core/lib/storage.hpp
+@@ -126,7 +126,7 @@ inline void afterChassisDriveCollectionSubtree(
+ 
+     for (const std::string& drive : driveList)
+     {
+-        sdbusplus::message::object_path object(drive);
++        sdbusplus::object_path object(drive);
+         if (object.filename().empty())
+         {
+             BMCWEB_LOG_ERROR("Failed to find filename in {}", drive);
+@@ -167,7 +167,7 @@ inline void afterSystemsStorageGetSubtree(
+         subtree,
+         [&storageId](const std::pair<std::string,
+                                      dbus::utility::MapperServiceMap>& object) {
+-            return sdbusplus::message::object_path(object.first).filename() ==
++            return sdbusplus::object_path(object.first).filename() ==
+                    storageId;
+         });
+     if (storage == subtree.end())
+@@ -231,7 +231,7 @@ inline void afterSubtree(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+         subtree,
+         [&storageId](const std::pair<std::string,
+                                      dbus::utility::MapperServiceMap>& object) {
+-            return sdbusplus::message::object_path(object.first).filename() ==
++            return sdbusplus::object_path(object.first).filename() ==
+                    storageId;
+         });
+     if (storage == subtree.end())
+@@ -647,7 +647,7 @@ inline void afterGetSubtreeSystemsStorageDrive(
+         subtree,
+         [&driveId](const std::pair<std::string,
+                                    dbus::utility::MapperServiceMap>& object) {
+-            return sdbusplus::message::object_path(object.first).filename() ==
++            return sdbusplus::object_path(object.first).filename() ==
+                    driveId;
+         });
+ 
+@@ -748,7 +748,7 @@ inline void afterChassisDriveCollectionSubtreeGet(
+     // Iterate over all retrieved ObjectPaths.
+     for (const auto& [path, connectionNames] : subtree)
+     {
+-        sdbusplus::message::object_path objPath(path);
++        sdbusplus::object_path objPath(path);
+         if (objPath.filename() != chassisId)
+         {
+             continue;
+@@ -782,7 +782,7 @@ inline void afterChassisDriveCollectionSubtreeGet(
+                 std::vector<std::string> leafNames;
+                 for (const auto& drive : resp)
+                 {
+-                    sdbusplus::message::object_path drivePath(drive);
++                    sdbusplus::object_path drivePath(drive);
+                     leafNames.push_back(drivePath.filename());
+                 }
+ 
+@@ -847,7 +847,7 @@ inline void buildDrive(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     // Iterate over all retrieved ObjectPaths.
+     for (const auto& [path, connectionNames] : subtree)
+     {
+-        sdbusplus::message::object_path objPath(path);
++        sdbusplus::object_path objPath(path);
+         if (objPath.filename() != driveName)
+         {
+             continue;
+@@ -885,7 +885,7 @@ inline void matchAndFillDrive(
+ {
+     for (const std::string& drivePath : resp)
+     {
+-        sdbusplus::message::object_path path(drivePath);
++        sdbusplus::object_path path(drivePath);
+         std::string leaf = path.filename();
+         if (leaf != driveName)
+         {
+@@ -929,7 +929,7 @@ inline void handleChassisDriveGet(
+             // Iterate over all retrieved ObjectPaths.
+             for (const auto& [path, connectionNames] : subtree)
+             {
+-                sdbusplus::message::object_path objPath(path);
++                sdbusplus::object_path objPath(path);
+                 if (objPath.filename() != chassisId)
+                 {
+                     continue;
+@@ -1073,7 +1073,7 @@ inline void getStorageControllerHandler(
+ 
+     for (const auto& [path, interfaceDict] : subtree)
+     {
+-        sdbusplus::message::object_path object(path);
++        sdbusplus::object_path object(path);
+         std::string id = object.filename();
+         if (id.empty())
+         {
+@@ -1115,7 +1115,7 @@ inline void populateStorageControllerCollection(
+ 
+     for (const std::string& path : controllerList)
+     {
+-        std::string id = sdbusplus::message::object_path(path).filename();
++        std::string id = sdbusplus::object_path(path).filename();
+         if (id.empty())
+         {
+             BMCWEB_LOG_ERROR("Failed to find filename in {}", path);
+diff --git a/redfish-core/lib/systems.hpp b/redfish-core/lib/systems.hpp
+index 266eeb1f..94dc2854 100644
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -1294,7 +1294,7 @@ inline void setAutomaticRetryAttempts(
+     setDbusProperty(
+         asyncResp, "Boot/AutomaticRetryAttempts",
+         "xyz.openbmc_project.State.Host",
+-        sdbusplus::message::object_path("/xyz/openbmc_project/state/host0"),
++        sdbusplus::object_path("/xyz/openbmc_project/state/host0"),
+         "xyz.openbmc_project.Control.Boot.RebootAttempts", "RetryAttempts",
+         retryAttempts);
+ }
+@@ -1601,7 +1601,7 @@ inline void setBootType(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+ 
+     setDbusProperty(asyncResp, "Boot/BootSourceOverrideMode",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/control/host0/boot"),
+                     "xyz.openbmc_project.Control.Boot.Type", "BootType",
+                     bootTypeStr);
+@@ -1657,7 +1657,7 @@ inline void setBootEnable(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+ 
+     setDbusProperty(asyncResp, "Boot/BootSourceOverrideEnabled",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/control/host0/boot"),
+                     "xyz.openbmc_project.Object.Enable", "Enabled",
+                     bootOverrideEnable);
+@@ -1674,7 +1674,7 @@ inline void setBootEnable(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+ 
+     setDbusProperty(asyncResp, "Boot/BootSourceOverrideEnabled",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/control/host0/boot/one_time"),
+                     "xyz.openbmc_project.Object.Enable", "Enabled",
+                     !bootOverridePersistent);
+@@ -1720,13 +1720,13 @@ inline void setBootModeOrSource(
+ 
+     setDbusProperty(asyncResp, "Boot/BootSourceOverrideTarget",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/control/host0/boot"),
+                     "xyz.openbmc_project.Control.Boot.Source", "BootSource",
+                     bootSourceStr);
+     setDbusProperty(asyncResp, "Boot/BootSourceOverrideTarget",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/control/host0/boot"),
+                     "xyz.openbmc_project.Control.Boot.Mode", "BootMode",
+                     bootModeStr);
+@@ -1868,7 +1868,7 @@ inline void setStopBootOnFault(
+ 
+     setDbusProperty(asyncResp, "Boot/StopBootOnFault",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/logging/settings"),
+                     "xyz.openbmc_project.Logging.Settings", "QuiesceOnHwError",
+                     *stopBootEnabled);
+@@ -1910,7 +1910,7 @@ inline void setAutomaticRetry(
+ 
+     setDbusProperty(asyncResp, "Boot/AutomaticRetryConfig",
+                     "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/control/host0/auto_reboot"),
+                     "xyz.openbmc_project.Control.Boot.RebootPolicy",
+                     "AutoReboot", autoRebootEnabled);
+@@ -1958,7 +1958,7 @@ inline void setPowerRestorePolicy(
+ 
+     setDbusProperty(
+         asyncResp, "PowerRestorePolicy", "xyz.openbmc_project.Settings",
+-        sdbusplus::message::object_path(
++        sdbusplus::object_path(
+             "/xyz/openbmc_project/control/host0/power_restore_policy"),
+         "xyz.openbmc_project.Control.Power.RestorePolicy", "PowerRestorePolicy",
+         powerRestorePolicy);
+@@ -2498,7 +2498,7 @@ inline void setWDTProperties(
+ 
+         setDbusProperty(asyncResp, "HostWatchdogTimer/TimeoutAction",
+                         "xyz.openbmc_project.Watchdog",
+-                        sdbusplus::message::object_path(
++                        sdbusplus::object_path(
+                             "/xyz/openbmc_project/watchdog/host0"),
+                         "xyz.openbmc_project.State.Watchdog", "ExpireAction",
+                         wdtTimeOutActStr);
+@@ -2508,7 +2508,7 @@ inline void setWDTProperties(
+     {
+         setDbusProperty(asyncResp, "HostWatchdogTimer/FunctionEnabled",
+                         "xyz.openbmc_project.Watchdog",
+-                        sdbusplus::message::object_path(
++                        sdbusplus::object_path(
+                             "/xyz/openbmc_project/watchdog/host0"),
+                         "xyz.openbmc_project.State.Watchdog", "Enabled",
+                         *wdtEnable);
+@@ -2927,7 +2927,7 @@ inline void handleComputerSystemResetActionPost(
+         messages::actionParameterUnknown(asyncResp->res, "Reset", resetType);
+         return;
+     }
+-    sdbusplus::message::object_path statePath("/xyz/openbmc_project/state");
++    sdbusplus::object_path statePath("/xyz/openbmc_project/state");
+ 
+     if (hostCommand)
+     {
+diff --git a/redfish-core/lib/systems_logservices_postcodes.hpp b/redfish-core/lib/systems_logservices_postcodes.hpp
+index 7b73f5ca..f9ad363b 100644
+--- a/redfish-core/lib/systems_logservices_postcodes.hpp
++++ b/redfish-core/lib/systems_logservices_postcodes.hpp
+@@ -582,7 +582,7 @@ inline void handleSystemsLogServicesPostCodesEntriesEntryAdditionalDataGet(
+             asyncResp->res.addHeader(boost::beast::http::field::content_type,
+                                      "application/octet-stream");
+             asyncResp->res.addHeader(
+-                boost::beast::http::field::content_transfer_encoding, "Base64");
++                "Content-Transfer-Encoding", "Base64");
+             asyncResp->res.write(crow::utility::base64encode(strData));
+         },
+         "xyz.openbmc_project.State.Boot.PostCode0",
+diff --git a/redfish-core/lib/trigger.hpp b/redfish-core/lib/trigger.hpp
+index 75e8287a..86543ebc 100644
+--- a/redfish-core/lib/trigger.hpp
++++ b/redfish-core/lib/trigger.hpp
+@@ -63,7 +63,7 @@ using DiscreteThresholdParams =
+     std::tuple<std::string, std::string, uint64_t, std::string>;
+ 
+ using TriggerSensorsParams =
+-    std::vector<std::pair<sdbusplus::message::object_path, std::string>>;
++    std::vector<std::pair<sdbusplus::object_path, std::string>>;
+ 
+ inline triggers::TriggerActionEnum toRedfishTriggerAction(
+     std::string_view dbusValue)
+@@ -222,9 +222,9 @@ struct Context
+     std::string id;
+     std::string name;
+     std::vector<std::string> actions;
+-    std::vector<std::pair<sdbusplus::message::object_path, std::string>>
++    std::vector<std::pair<sdbusplus::object_path, std::string>>
+         sensors;
+-    std::vector<sdbusplus::message::object_path> reports;
++    std::vector<sdbusplus::object_path> reports;
+     std::vector<NumericThresholdParams> numericThresholds;
+     std::vector<DiscreteThresholdParams> discreteThresholds;
+     std::optional<DiscreteCondition> discreteCondition;
+@@ -232,7 +232,7 @@ struct Context
+     std::optional<std::vector<std::string>> metricProperties;
+ };
+ 
+-inline std::optional<sdbusplus::message::object_path>
++inline std::optional<sdbusplus::object_path>
+     getReportPathFromReportDefinitionUri(const std::string& uri)
+ {
+     boost::system::result<boost::urls::url_view> parsed =
+@@ -251,7 +251,7 @@ inline std::optional<sdbusplus::message::object_path>
+         return std::nullopt;
+     }
+ 
+-    return sdbusplus::message::object_path(
++    return sdbusplus::object_path(
+                "/xyz/openbmc_project/Telemetry/Reports") /
+            "TelemetryService" / id;
+ }
+@@ -541,7 +541,7 @@ inline bool parseLinks(crow::Response& res,
+     ctx.reports.reserve(metricReportDefinitions.size());
+     for (const std::string& reportDefinionUri : metricReportDefinitions)
+     {
+-        std::optional<sdbusplus::message::object_path> reportPath =
++        std::optional<sdbusplus::object_path> reportPath =
+             getReportPathFromReportDefinitionUri(reportDefinionUri);
+         if (!reportPath)
+         {
+@@ -799,11 +799,11 @@ inline std::optional<nlohmann::json::object_t> getNumericThresholds(
+ }
+ 
+ inline std::optional<nlohmann::json> getMetricReportDefinitions(
+-    const std::vector<sdbusplus::message::object_path>& reportPaths)
++    const std::vector<sdbusplus::object_path>& reportPaths)
+ {
+     nlohmann::json reports = nlohmann::json::array();
+ 
+-    for (const sdbusplus::message::object_path& path : reportPaths)
++    for (const sdbusplus::object_path& path : reportPaths)
+     {
+         std::string reportId = path.filename();
+         if (reportId.empty())
+@@ -844,7 +844,7 @@ inline bool fillTrigger(nlohmann::json& json, const std::string& id,
+     const std::string* name = nullptr;
+     const bool* discrete = nullptr;
+     const TriggerSensorsParams* sensors = nullptr;
+-    const std::vector<sdbusplus::message::object_path>* reports = nullptr;
++    const std::vector<sdbusplus::object_path>* reports = nullptr;
+     const std::vector<std::string>* triggerActions = nullptr;
+ 
+     const std::vector<DiscreteThresholdParams>* discreteThresholds = nullptr;
+diff --git a/redfish-core/lib/update_service.hpp b/redfish-core/lib/update_service.hpp
+index 92e55322..5869a4ff 100644
+--- a/redfish-core/lib/update_service.hpp
++++ b/redfish-core/lib/update_service.hpp
+@@ -245,7 +245,7 @@ inline bool handleCreateTask(const boost::system::error_code& ec2,
+ 
+ inline void createTask(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+                        task::Payload&& payload,
+-                       const sdbusplus::message::object_path& objPath)
++                       const sdbusplus::object_path& objPath)
+ {
+     std::shared_ptr<task::TaskData> task = task::TaskData::createTask(
+         std::bind_front(handleCreateTask),
+@@ -265,7 +265,7 @@ inline void softwareInterfaceAdded(
+ {
+     dbus::utility::DBusInterfacesMap interfacesProperties;
+ 
+-    sdbusplus::message::object_path objPath;
++    sdbusplus::object_path objPath;
+ 
+     m.read(objPath, interfacesProperties);
+ 
+@@ -452,7 +452,7 @@ inline void afterUpdateErrorMatcher(
+     sdbusplus::message_t& m)
+ {
+     dbus::utility::DBusInterfacesMap interfacesProperties;
+-    sdbusplus::message::object_path objPath;
++    sdbusplus::object_path objPath;
+     m.read(objPath, interfacesProperties);
+     BMCWEB_LOG_DEBUG("obj path = {}", objPath.str);
+     for (const std::pair<std::string, dbus::utility::DBusPropertiesMap>&
+@@ -716,7 +716,7 @@ inline void setApplyTime(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     }
+ 
+     setDbusProperty(asyncResp, "ApplyTime", "xyz.openbmc_project.Settings",
+-                    sdbusplus::message::object_path(
++                    sdbusplus::object_path(
+                         "/xyz/openbmc_project/software/apply_time"),
+                     "xyz.openbmc_project.Software.ApplyTime",
+                     "RequestedApplyTime", applyTimeNewVal);
+@@ -862,7 +862,7 @@ inline std::optional<MultiPartUpdateParameters>
+ inline void handleStartUpdate(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp, task::Payload payload,
+     const std::string& objectPath, const boost::system::error_code& ec,
+-    const sdbusplus::message::object_path& retPath)
++    const sdbusplus::object_path& retPath)
+ {
+     if (ec)
+     {
+@@ -886,7 +886,7 @@ inline void startUpdate(
+         asyncResp,
+         [asyncResp, payload = std::move(payload),
+          objectPath](const boost::system::error_code& ec1,
+-                     const sdbusplus::message::object_path& retPath) mutable {
++                     const sdbusplus::object_path& retPath) mutable {
+             handleStartUpdate(asyncResp, std::move(payload), objectPath, ec1,
+                               retPath);
+         },
+@@ -901,7 +901,7 @@ inline void getSwInfo(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+                       const dbus::utility::MapperGetSubTreeResponse& subtree)
+ {
+     using SwInfoMap = std::unordered_map<
+-        std::string, std::pair<sdbusplus::message::object_path, std::string>>;
++        std::string, std::pair<sdbusplus::object_path, std::string>>;
+     SwInfoMap swInfoMap;
+ 
+     if (ec)
+@@ -915,7 +915,7 @@ inline void getSwInfo(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+ 
+     for (const auto& entry : subtree)
+     {
+-        sdbusplus::message::object_path path(entry.first);
++        sdbusplus::object_path path(entry.first);
+         std::string swId = path.filename();
+         swInfoMap.emplace(swId, make_pair(path, entry.second[0].first));
+     }
+@@ -1409,7 +1409,7 @@ inline void handleUpdateServiceFirmwareInventoryGet(
+                                      std::string, std::vector<std::string>>>>&
+                      obj : subtree)
+             {
+-                sdbusplus::message::object_path path(obj.first);
++                sdbusplus::object_path path(obj.first);
+                 std::string id = path.filename();
+                 if (id.empty())
+                 {
+diff --git a/redfish-core/lib/virtual_media.hpp b/redfish-core/lib/virtual_media.hpp
+index e5ab7af7..e076ce53 100644
+--- a/redfish-core/lib/virtual_media.hpp
++++ b/redfish-core/lib/virtual_media.hpp
+@@ -48,7 +48,7 @@ enum class VmMode
+ };
+ 
+ inline VmMode parseObjectPathAndGetMode(
+-    const sdbusplus::message::object_path& itemPath, const std::string& resName)
++    const sdbusplus::object_path& itemPath, const std::string& resName)
+ {
+     std::string thisPath = itemPath.filename();
+     BMCWEB_LOG_DEBUG("Filename: {}, ThisPath: {}", itemPath.str, thisPath);
+@@ -90,7 +90,7 @@ inline VmMode parseObjectPathAndGetMode(
+ using CheckItemHandler =
+     std::function<void(const std::string& service, const std::string& resName,
+                        const std::shared_ptr<bmcweb::AsyncResp>&,
+-                       const std::pair<sdbusplus::message::object_path,
++                       const std::pair<sdbusplus::object_path,
+                                        dbus::utility::DBusInterfacesMap>&)>;
+ 
+ inline void findAndParseObject(
+@@ -98,7 +98,7 @@ inline void findAndParseObject(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     CheckItemHandler&& handler)
+ {
+-    sdbusplus::message::object_path path("/xyz/openbmc_project/VirtualMedia");
++    sdbusplus::object_path path("/xyz/openbmc_project/VirtualMedia");
+     dbus::utility::getManagedObjects(
+         service, path,
+         [service, resName, asyncResp, handler = std::move(handler)](
+@@ -297,7 +297,7 @@ inline void getVmResourceList(std::shared_ptr<bmcweb::AsyncResp> asyncResp,
+                               const std::string& name)
+ {
+     BMCWEB_LOG_DEBUG("Get available Virtual Media resources.");
+-    sdbusplus::message::object_path objPath(
++    sdbusplus::object_path objPath(
+         "/xyz/openbmc_project/VirtualMedia");
+     dbus::utility::getManagedObjects(
+         service, objPath,
+@@ -333,7 +333,7 @@ inline void afterGetVmData(
+     const std::string& name, const std::string& /*service*/,
+     const std::string& resName,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+-    const std::pair<sdbusplus::message::object_path,
++    const std::pair<sdbusplus::object_path,
+                     dbus::utility::DBusInterfacesMap>& item)
+ {
+     VmMode mode = parseObjectPathAndGetMode(item.first, resName);
+@@ -506,7 +506,7 @@ inline void doMountVmLegacy(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+ 
+     std::variant<int, sdbusplus::message::unix_fd> fdVariant{
+         std::in_place_type<sdbusplus::message::unix_fd>, fd};
+-    sdbusplus::message::object_path path(
++    sdbusplus::object_path path(
+         "/xyz/openbmc_project/VirtualMedia/Legacy");
+     path /= name;
+ 
+@@ -779,7 +779,7 @@ inline void handleManagersVirtualMediaActionInsertPost(
+             std::string service = getObjectType.begin()->first;
+             BMCWEB_LOG_DEBUG("GetObjectType: {}", service);
+ 
+-            sdbusplus::message::object_path path(
++            sdbusplus::object_path path(
+                 "/xyz/openbmc_project/VirtualMedia");
+             dbus::utility::getManagedObjects(
+                 service, path,
+@@ -849,7 +849,7 @@ inline void handleManagersVirtualMediaActionEject(
+             std::string service = getObjectType.begin()->first;
+             BMCWEB_LOG_DEBUG("GetObjectType: {}", service);
+ 
+-            sdbusplus::message::object_path path(
++            sdbusplus::object_path path(
+                 "/xyz/openbmc_project/VirtualMedia");
+             dbus::utility::getManagedObjects(
+                 service, path,
+diff --git a/redfish-core/src/dbus_log_watcher.cpp b/redfish-core/src/dbus_log_watcher.cpp
+index c6ca3811..4d18c261 100644
+--- a/redfish-core/src/dbus_log_watcher.cpp
++++ b/redfish-core/src/dbus_log_watcher.cpp
+@@ -76,7 +76,7 @@ static void onDbusEventLogCreated(sdbusplus::message_t& msg)
+ {
+     BMCWEB_LOG_DEBUG("Handling new DBus Event Log Entry");
+ 
+-    sdbusplus::message::object_path objectPath;
++    sdbusplus::object_path objectPath;
+     dbus::utility::DBusInterfacesMap interfaces;
+ 
+     msg.read(objectPath, interfaces);
+@@ -114,7 +114,7 @@ static void getReadingsForReport(sdbusplus::message_t& msg)
+         return;
+     }
+ 
+-    sdbusplus::message::object_path path(msg.get_path());
++    sdbusplus::object_path path(msg.get_path());
+     std::string id = path.filename();
+     if (id.empty())
+     {
+diff --git a/src/dbus_utility.cpp b/src/dbus_utility.cpp
+index ecd0decb..1d50a82a 100644
+--- a/src/dbus_utility.cpp
++++ b/src/dbus_utility.cpp
+@@ -136,8 +136,8 @@ void getSubTreePaths(
+ }
+ 
+ void getAssociatedSubTree(
+-    const sdbusplus::message::object_path& associatedPath,
+-    const sdbusplus::message::object_path& path, int32_t depth,
++    const sdbusplus::object_path& associatedPath,
++    const sdbusplus::object_path& path, int32_t depth,
+     std::span<const std::string_view> interfaces,
+     std::function<void(const boost::system::error_code&,
+                        const MapperGetSubTreeResponse&)>&& callback)
+@@ -153,8 +153,8 @@ void getAssociatedSubTree(
+ }
+ 
+ void getAssociatedSubTreePaths(
+-    const sdbusplus::message::object_path& associatedPath,
+-    const sdbusplus::message::object_path& path, int32_t depth,
++    const sdbusplus::object_path& associatedPath,
++    const sdbusplus::object_path& path, int32_t depth,
+     std::span<const std::string_view> interfaces,
+     std::function<void(const boost::system::error_code&,
+                        const MapperGetSubTreePathsResponse&)>&& callback)
+@@ -235,7 +235,7 @@ void getAssociationEndPoints(
+ }
+ 
+ void getManagedObjects(const std::string& service,
+-                       const sdbusplus::message::object_path& path,
++                       const sdbusplus::object_path& path,
+                        std::function<void(const boost::system::error_code&,
+                                           const ManagedObjectType&)>&& callback)
+ {
+diff --git a/src/ssl_key_handler.cpp b/src/ssl_key_handler.cpp
+index cc113601..05dc0394 100644
+--- a/src/ssl_key_handler.cpp
++++ b/src/ssl_key_handler.cpp
+@@ -301,7 +301,8 @@ std::string generateSslCertificate(const std::string& cn)
+             X509_set_pubkey(x509, pPrivKey);
+ 
+             // get the subject name
+-            X509_NAME* name = X509_get_subject_name(x509);
++            X509_NAME* name =
++                const_cast<X509_NAME*>(X509_get_subject_name(x509));
+ 
+             using x509String = const unsigned char;
+             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)

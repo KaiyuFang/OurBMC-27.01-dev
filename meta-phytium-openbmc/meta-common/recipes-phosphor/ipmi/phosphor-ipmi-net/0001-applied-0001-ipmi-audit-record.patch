@@ -1,0 +1,248 @@
+From 7499cef07686239b07cd4ecaa4029b6086ab7bf6 Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 22:01:46 +0800
+Subject: [PATCH] applied: 0001 ipmi audit record
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ audit_message.hpp | 193 ++++++++++++++++++++++++++++++++++++++++++++++
+ command_table.cpp |   8 +-
+ 2 files changed, 199 insertions(+), 2 deletions(-)
+ create mode 100644 audit_message.hpp
+
+diff --git a/audit_message.hpp b/audit_message.hpp
+new file mode 100644
+index 0000000..7cdc1bc
+--- /dev/null
++++ b/audit_message.hpp
+@@ -0,0 +1,193 @@
++/*
++// Copyright (c) 2025-2026, Phytium Technology Co., Ltd.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++*/
++
++#pragma once
++
++#include "session.hpp"
++
++#include <arpa/inet.h>
++#include <systemd/sd-journal.h>
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <format>
++#include <functional>
++#include <map>
++#include <string>
++#include <variant>
++#include <vector>
++
++namespace command
++{
++
++using IpmiMessage =
++    std::variant<std::string, std::function<void(const std::vector<uint8_t>&,
++                                                 std::string&)>>;
++using ValStrMap = std::map<uint32_t, std::string>;
++
++inline constexpr auto powerControlVals =
++    std::to_array<std::pair<uint32_t, const char*>>({
++        {0x00U, "Down/Off"},
++        {0x01U, "Up/On"},
++        {0x02U, "Cycle"},
++        {0x03U, "Reset"},
++        {0x04U, "Diag"},
++        {0x05U, "Soft"},
++    });
++
++inline void chassisControl(const std::vector<uint8_t>& commandData,
++                           std::string& ipmiMsg)
++{
++    if (commandData.empty())
++    {
++        return;
++    }
++
++    const uint8_t data = commandData.front() & 0x0f;
++    ipmiMsg = "Chassis Power control: ";
++    const auto it =
++        std::find_if(powerControlVals.begin(), powerControlVals.end(),
++                     [data](const auto& entry) { return entry.first == data; });
++    if (it != powerControlVals.end())
++    {
++        ipmiMsg += it->second;
++    }
++    else
++    {
++        ipmiMsg += std::format("Unknown (0x{:02x})", data);
++    }
++}
++
++inline constexpr auto privLimits =
++    std::to_array<std::pair<uint32_t, const char*>>({
++        {0x1U, "Callback"},
++        {0x2U, "User"},
++        {0x3U, "Operator"},
++        {0x4U, "Administrator"},
++        {0x5U, "OEM Proprietary"},
++        {0xfU, "NO ACCESS"},
++    });
++
++inline void setUserAccess(const std::vector<uint8_t>& commandData,
++                          std::string& ipmiMsg)
++{
++    if (commandData.size() < 3)
++    {
++        return;
++    }
++
++    const uint8_t channelNumber = commandData[0] & 0x0f;
++    const uint8_t uid = commandData[1] & 0x3f;
++    const uint8_t userLimits = commandData[2] & 0x0f;
++    const auto it = std::find_if(
++        privLimits.begin(), privLimits.end(),
++        [userLimits](const auto& entry) { return entry.first == userLimits; });
++    if (it != privLimits.end())
++    {
++        ipmiMsg =
++            std::format("Set privilege limit ({}) in channel {} (user {})",
++                        it->second, channelNumber, uid);
++    }
++}
++
++inline void setUserName(const std::vector<uint8_t>& commandData,
++                        std::string& ipmiMsg)
++{
++    if (commandData.empty())
++    {
++        return;
++    }
++
++    const uint8_t uid = commandData[0] & 0x3f;
++    ipmiMsg = std::format("Set user {} name: ", uid);
++
++    if (commandData.size() == 1 || commandData[1] == 0x0)
++    {
++        ipmiMsg.append("(Null)");
++        return;
++    }
++
++    for (std::size_t i = 1; i < commandData.size(); ++i)
++    {
++        if (commandData[i] != 0x0)
++        {
++            ipmiMsg.push_back(static_cast<char>(commandData[i]));
++        }
++    }
++}
++
++inline void setUserStatus(const std::vector<uint8_t>& commandData,
++                          std::string& ipmiMsg)
++{
++    if (commandData.size() < 2)
++    {
++        return;
++    }
++
++    const uint8_t uid = commandData[0] & 0x3f;
++    const uint8_t operation = commandData[1] & 0x03;
++    if (operation == 0x00 || operation == 0x01)
++    {
++        ipmiMsg = std::format("{} user {}",
++                              operation != 0 ? "Enable" : "Disable", uid);
++    }
++}
++
++inline const std::map<uint32_t, IpmiMessage> ipmiMsgTable = {
++    {0x0002U, chassisControl},
++    {0x0643U, setUserAccess},
++    {0x0645U, setUserName},
++    {0x0647U, setUserStatus},
++    {0x0a47U, std::string("clear sel entry")},
++};
++
++inline void auditLog(const std::shared_ptr<session::Session>& session,
++                     const uint32_t ipmiCmd,
++                     const std::vector<uint8_t>& commandData)
++{
++    const auto ipmiMsgMap = ipmiMsgTable.find(ipmiCmd);
++    if (ipmiMsgMap == ipmiMsgTable.end())
++    {
++        return;
++    }
++
++    std::array<char, INET_ADDRSTRLEN> ipAddrStr{};
++    uint32_t ipAddr = session->remoteIPAddr();
++    (void)inet_ntop(AF_INET, &ipAddr, ipAddrStr.data(), ipAddrStr.size());
++
++    std::string ipmiMsg;
++    if (std::holds_alternative<std::string>(ipmiMsgMap->second))
++    {
++        ipmiMsg = std::get<std::string>(ipmiMsgMap->second);
++    }
++    else
++    {
++        const auto& handleFunc = std::get<
++            std::function<void(const std::vector<uint8_t>&, std::string&)>>(
++            ipmiMsgMap->second);
++        handleFunc(commandData, ipmiMsg);
++    }
++
++    if (!ipmiMsg.empty())
++    {
++        sd_journal_send("MESSAGE=%s", ipmiMsg.c_str(), "LOGTYPE=audit",
++                        "INTERFACE=ipmi", "HOST=%s", ipAddrStr.data(),
++                        "USER=%s", session->userName.c_str(), nullptr);
++    }
++}
++
++} // namespace command
+diff --git a/command_table.cpp b/command_table.cpp
+index 9880bc0..c227e82 100644
+--- a/command_table.cpp
++++ b/command_table.cpp
+@@ -1,5 +1,6 @@
+ #include "command_table.hpp"
+ 
++#include "audit_message.hpp"
+ #include "main.hpp"
+ #include "message_handler.hpp"
+ #include "message_parsers.hpp"
+@@ -76,9 +77,11 @@ void Table::executeCommand(uint32_t inCommand,
+             {"currentSessionId",
+              ipmi::Value(static_cast<uint32_t>(session->getBMCSessionID()))},
+         };
++        const uint16_t ipmiCmd = static_cast<uint16_t>((netFn << 8) | cmd);
+         bus->async_method_call(
+-            [handler](const boost::system::error_code& ec,
+-                      const IpmiDbusRspType& response) {
++            [handler, session, ipmiCmd,
++             commandData](const boost::system::error_code& ec,
++                          const IpmiDbusRspType& response) {
+                 if (!ec)
+                 {
+                     const uint8_t& cc = std::get<3>(response);
+@@ -90,6 +93,7 @@ void Table::executeCommand(uint32_t inCommand,
+                     payload.insert(payload.end(), responseData.begin(),
+                                    responseData.end());
+                     handler->outPayload = std::move(payload);
++                    command::auditLog(session, ipmiCmd, commandData);
+                 }
+                 else
+                 {
+-- 
+2.43.0
+

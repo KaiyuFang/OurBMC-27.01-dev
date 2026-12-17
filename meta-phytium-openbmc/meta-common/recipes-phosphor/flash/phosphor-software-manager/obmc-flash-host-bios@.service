@@ -1,0 +1,8 @@
+[Unit]
+Description=Flash Host Bios image %I to Host.
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+EnvironmentFile={envfiledir}/obmc/update
+ExecStart=/usr/local/bios_flash.sh /tmp/images/%i

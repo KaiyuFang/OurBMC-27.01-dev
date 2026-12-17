@@ -1,0 +1,44 @@
+# short-description: Create an image for eMMC (evb-pe2204)
+# long-description: Creates an eMMC card image for the User Data Area for the
+# Phytium evb-pe2204 machine.
+#
+# This is a machine-layer variant of meta-phytium's emmc-phytium.wks.in with
+# the rofs-a/rofs-b partitions carrying the dm-verity protected rootfs
+# (plain ext4 with the verity hash tree appended at its end, produced by
+# ourbmc-dm-verity.bbclass CONVERSION_CMD:verity).  The GPT partition names
+# rofs-a/rofs-b are kept via --part-name so that
+# /dev/disk/by-partlabel/rofs-{a,b} still resolves; --label is deliberately
+# NOT used so the rawcopy plugin does not run tune2fs -L on the image, which
+# would modify the ext4 superblock and break verity hash verification.
+#
+# Assumes a minimum flash size of 16GB.
+# Assumes U-Boot is stored elsewhere, such as an eMMC boot volume or NOR flash.
+#
+#  --- - ----- -------- -------- -------- -------- ------ -------- -------
+# |GPT| | env | boot-a | boot-b | rofs-a | rofs-b | rwfs | hostfw |GPT-sec|
+#  --- - ----- -------- -------- -------- -------- ------ -------- -------
+#       ^ 1MB    64MB     64MB     1GB      1GB     7GB     5GB
+#       |
+#       0x5000
+#
+# Primary GPT size (Beginning of image):
+# 512B (Protective MBR) + 512B (Primary Header) + 16KB (Primary Table)
+# First partition (u-boot-env) is 4K-aligned, which puts it at offset 0x5000
+#
+# Secondary GPT size (End of image):
+# 16KB (Secondary Table) + 512B (Secondary Header)
+
+bootloader --ptable gpt
+
+part --align 4 --fixed-size 1M --source rawcopy --sourceparams="file=${DEPLOY_DIR_IMAGE}/u-boot-env.bin"
+part --fstype=ext4 --fixed-size 64M --source bootimg-partition --label boot-a
+part --fstype=ext4 --fixed-size 64M --source bootimg-partition --label boot-b
+# rofs-a: dm-verity protected rootfs.  verity_setup() (ourbmc-dm-verity.bbclass,
+# CONVERSION_CMD:verity) appends the hash tree in-place to
+# ${IMAGE_NAME}.ext4, so rawcopy embeds exactly that file; the anonymous
+# dependency makes do_image_wic run after do_image_ext4_verity.
+part --fstype=ext4 --fixed-size 1G --source rawcopy --sourceparams="file=${IMGDEPLOYDIR}/${IMAGE_NAME}.ext4" --part-name rofs-a
+# rofs-b: same dm-verity image, standby slot.
+part --fstype=ext4 --fixed-size 1G --source rawcopy --sourceparams="file=${IMGDEPLOYDIR}/${IMAGE_NAME}.ext4" --part-name rofs-b
+part --fstype=ext4 --fixed-size 7G --label rwfs
+part --fstype=ext4 --fixed-size ${WKS_HOSTFW_SIZE} --source rootfs --rootfs-dir=${DEPLOY_DIR_IMAGE}/hostfw/image/ --label hostfw

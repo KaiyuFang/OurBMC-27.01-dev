@@ -1,0 +1,93 @@
+From dfd3f6d6dd305b5e79baae7a41bb50330c65b6bb Mon Sep 17 00:00:00 2001
+From: mig <mig@local>
+Date: Wed, 16 Dec 2026 22:01:35 +0800
+Subject: [PATCH] rebase: 0001 Phytium virtual USB
+
+Upstream-Status: Inappropriate [Phytium downstream]
+
+---
+ ikvm_input.cpp | 61 --------------------------------------------------
+ 1 file changed, 61 deletions(-)
+
+diff --git a/ikvm_input.cpp b/ikvm_input.cpp
+index bead052..0b030f7 100644
+--- a/ikvm_input.cpp
++++ b/ikvm_input.cpp
+@@ -38,58 +38,6 @@ Input::~Input()
+ 
+ void Input::connect()
+ {
+-    try
+-    {
+-        if (udcName.empty())
+-        {
+-            bool found = false;
+-            for (const auto& port : fs::directory_iterator(usbVirtualHubPath))
+-            {
+-                // /sys/bus/platform/devices/1e6a0000.usb-vhub/1e6a0000.usb-vhub:pX
+-                if (fs::is_directory(port) && !fs::is_symlink(port))
+-                {
+-                    for (const auto& gadget :
+-                         fs::directory_iterator(port.path()))
+-                    {
+-                        // Kernel 6.0:
+-                        // /sys/.../1e6a0000.usb-vhub:pX/gadget.Y/suspended
+-                        // Kernel 5.15:
+-                        // /sys/.../1e6a0000.usb-vhub:pX/gadget/suspended
+-                        if (fs::is_directory(gadget) &&
+-                            gadget.path().string().find("gadget") !=
+-                                std::string::npos &&
+-                            !fs::exists(gadget.path() / "suspended"))
+-                        {
+-                            const std::string portId = port.path().filename();
+-                            hidUdcStream << portId << std::endl;
+-                            found = true;
+-                            break;
+-                        }
+-                    }
+-                }
+-                if (found)
+-                {
+-                    break;
+-                }
+-            }
+-        }
+-        else // If UDC has been specified by '-u' parameter, connect to it.
+-        {
+-            hidUdcStream << udcName << std::endl;
+-        }
+-    }
+-    catch (fs::filesystem_error& e)
+-    {
+-        lg2::error("Failed to search USB virtual hub port {ERROR}", "ERROR",
+-                   e.what());
+-        return;
+-    }
+-    catch (std::ofstream::failure& e)
+-    {
+-        lg2::error("Failed to connect HID gadget {ERROR}", "ERROR", e.what());
+-        return;
+-    }
+-
+     if (!keyboardPath.empty())
+     {
+         keyboardFd =
+@@ -132,15 +80,6 @@ void Input::disconnect()
+         pointerFd = -1;
+     }
+ 
+-    try
+-    {
+-        hidUdcStream << "" << std::endl;
+-    }
+-    catch (std::ofstream::failure& e)
+-    {
+-        lg2::error("Failed to disconnect HID gadget {ERROR}", "ERROR",
+-                   e.what());
+-    }
+ }
+ 
+ void Input::keyEvent(rfbBool down, rfbKeySym key, rfbClientPtr cl)
+-- 
+2.43.0
+
